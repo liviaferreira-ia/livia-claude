@@ -3,7 +3,8 @@
 /**
  * "Modo aula" do design v2 (protótipo aprovado por Fabio em 17/11/2026).
  * Uma etapa por vez, na ordem do padrão pedagógico aprovado em 09/10/2026:
- * Contexto → Conversa → Entenda → Pratique → Sua vez → Revisão.
+ * Contexto → Conversa → Pratique → Sua vez → Revisão.
+ * A etapa "Entenda" saiu em 26/11/2026, a pedido da Livia na validação.
  * Mesmo conteúdo, mesmos vídeos e a mesma regra de revisão da versão atual
  * (DraftLessonReview + LessonReviewDecision + A1GuidedPractice).
  */
@@ -21,7 +22,8 @@ import type { LessonOutline } from "@/lib/video-course-types";
 import { createClient } from "@/lib/supabase/client";
 import styles from "./LessonPlayerV2.module.css";
 
-const STEPS = ["Contexto", "Conversa", "Entenda", "Pratique", "Sua vez", "Revisão"] as const;
+const STEPS = ["Contexto", "Conversa", "Pratique", "Sua vez", "Revisão"] as const;
+const TOTAL = STEPS.length;
 
 const icon = (children: ReactNode, fill = false) => (
   <svg viewBox="0 0 24 24" fill={fill ? "currentColor" : "none"} stroke={fill ? "none" : "currentColor"} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
@@ -61,7 +63,7 @@ function readWatched(key: string): number {
 
 export function LessonPlayerV2({ lesson, mode, review = null, revision = "", outline = null }: Props) {
   const teacher = mode === "teacher";
-  const storageKey = `central_aula_etapa:${mode}:${lesson.id}`;
+  const storageKey = `central_aula_etapa5:${mode}:${lesson.id}`;
   const [step, setStep] = useState(1);
   const [maxSeen, setMaxSeen] = useState(1);
   const dialogueRef = useRef<HTMLVideoElement>(null);
@@ -93,14 +95,14 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
     const timer = window.setTimeout(() => {
       try {
         const saved = Number(window.sessionStorage.getItem(storageKey));
-        if (saved >= 1 && saved <= 6) { setStep(saved); setMaxSeen(saved); }
+        if (saved >= 1 && saved <= TOTAL) { setStep(saved); setMaxSeen(saved); }
       } catch {}
     }, 0);
     return () => window.clearTimeout(timer);
   }, [storageKey]);
 
   function go(n: number) {
-    const next = Math.min(6, Math.max(1, n));
+    const next = Math.min(TOTAL, Math.max(1, n));
     dialogueRef.current?.pause(); practiceRef.current?.pause();
     setStep(next); setMaxSeen((m) => Math.max(m, next));
     try { window.sessionStorage.setItem(storageKey, String(next)); } catch {}
@@ -131,7 +133,7 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
           <b>{lesson.title}</b>
         </div>
         <div className={styles.topRight}>
-          <span className={styles.count}>{step}/6</span>
+          <span className={styles.count}>{step}/{TOTAL}</span>
           {outline && <button type="button" className={styles.outlineBtn} onClick={() => setPanelOpen(true)}>Aulas</button>}
         </div>
         <ol className={styles.stepper}>
@@ -151,7 +153,7 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
     <main className={styles.stage}>
       {step === 1 && <section className={styles.step}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 1 de 6 · Contexto</span>
+          <span className={styles.eyebrow}>Etapa 1 de 5 · Contexto</span>
           <h1>{lesson.title}</h1>
           <p className={styles.lead}>{lesson.objective}</p>
           <div className={styles.chips}>
@@ -171,7 +173,7 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
 
       {step === 2 && <section className={styles.step}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 2 de 6 · Conversa</span>
+          <span className={styles.eyebrow}>Etapa 2 de 5 · Conversa</span>
           <h2>Assista à conversa</h2>
           <p className={styles.lead}>Em inglês, com legendas em português. Toque numa fala para ouvir de novo.</p>
         </div>
@@ -183,34 +185,16 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
 
       {step === 3 && <section className={styles.step}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 3 de 6 · Entenda</span>
-          <h2>Entenda as frases</h2>
-        </div>
-        <div className={styles.stack}>
-          {lesson.explanation.map((part, i) => <div key={i} className={`card ${styles.pad} ${styles.exp}`}>
-            <span className={styles.num}>{i + 1}</span>
-            <div>
-              <h3>{part.title}</h3>
-              <div className={styles.phrases}>{part.phrases.map((phrase, j) => <span key={j} className={styles.phrase} lang="en" translate="no">{phrase}</span>)}</div>
-              <p>{part.text}</p>
-            </div>
-          </div>)}
-          {lesson.commonMistake && <div className={`${styles.callout} ${styles.attention}`}>{I.alert}<div><b>Atenção</b>{lesson.commonMistake}</div></div>}
-        </div>
-      </section>}
-
-      {step === 4 && <section className={styles.step}>
-        <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 4 de 6 · Pratique</span>
+          <span className={styles.eyebrow}>Etapa 3 de 5 · Pratique</span>
           <h2>{teacher ? "Exercícios e gabarito" : "Pratique"}</h2>
           <p className={styles.lead}>{teacher ? "Como os alunos veem: uma pergunta por vez, com nova tentativa. Abaixo, o gabarito completo." : `${lesson.questions.length} perguntas rápidas. Se errar, você recebe uma dica; no segundo erro, a resposta certa.`}</p>
         </div>
         {teacher ? <AnswerKey questions={lesson.questions} /> : <Quiz questions={lesson.questions} />}
       </section>}
 
-      {step === 5 && <section className={styles.step}>
+      {step === 4 && <section className={styles.step}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 5 de 6 · Sua vez</span>
+          <span className={styles.eyebrow}>Etapa 4 de 5 · Sua vez</span>
           <h2>Sua vez de falar</h2>
           <p className={styles.lead}>Assista ao vídeo e responda em inglês nas pausas. Depois, converse com a Livia: uma pergunta por vez, você responde no microfone e a IA confere. Sua voz é usada só para conferir a resposta e não fica guardada.</p>
         </div>
@@ -234,9 +218,9 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
         <Application text={lesson.application} model={lesson.model} />
       </section>}
 
-      {step === 6 && <section className={styles.step}>
+      {step === 5 && <section className={styles.step}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Etapa 6 de 6 · Revisão</span>
+          <span className={styles.eyebrow}>Etapa 5 de 5 · Revisão</span>
           <h2>Antes de terminar</h2>
           <p className={styles.lead}>Marque o que você já consegue fazer.</p>
         </div>
@@ -258,8 +242,8 @@ export function LessonPlayerV2({ lesson, mode, review = null, revision = "", out
     <nav className={styles.bottom} aria-label="Navegação da aula">
       <div className={styles.bottomInner}>
         <button type="button" className={`btn ghost ${styles.prev}`} onClick={() => go(step - 1)} style={{ visibility: step === 1 ? "hidden" : "visible" }}>{I.back}Voltar</button>
-        <span className={styles.nextLabel}>{step < 6 ? `Próximo: ${STEPS[step]}` : ""}</span>
-        {step < 6
+        <span className={styles.nextLabel}>{step < TOTAL ? `Próximo: ${STEPS[step]}` : ""}</span>
+        {step < TOTAL
           ? <button type="button" className={`btn primary ${styles.next}`} onClick={() => go(step + 1)}>{step === 1 ? "Começar aula" : "Continuar"}{I.arrow}</button>
           : teacher
             ? <PendingReviewsLink className={`btn primary ${styles.next}`}>Voltar às pendentes</PendingReviewsLink>
@@ -397,7 +381,7 @@ function Quiz({ questions }: { questions: A1Draft["questions"] }) {
         : <input className={`${styles.fill}${state === "revealed" ? ` ${styles.fillBad}` : ""}`} lang="en" autoComplete="off" aria-label={`Resposta para ${q.prompt}`} placeholder="Digite sua resposta" value={answer} disabled={locked} onChange={(e) => pick(e.target.value)} />}
     </fieldset>
     {state === "right" && <div className={`${styles.feedback} ${styles.ok}`} role="status"><b>Isso mesmo!</b>{q.feedback}</div>}
-    {wrongCount === 1 && !locked && <div className={`${styles.feedback} ${styles.bad}`} role="status"><b>Ainda não. Tente de novo.</b>{q.hint ? `Dica: ${q.hint}` : "Releia a etapa Entenda e escolha outra resposta."}</div>}
+    {wrongCount === 1 && !locked && <div className={`${styles.feedback} ${styles.bad}`} role="status"><b>Ainda não. Tente de novo.</b>{q.hint ? `Dica: ${q.hint}` : "Assista de novo à conversa e escolha outra resposta."}</div>}
     {state === "revealed" && <div className={`${styles.feedback} ${styles.reveal}`} role="status">
       <b>A resposta certa é: <span lang="en" translate="no">{answerText}</span></b>{q.feedback}</div>}
     <div className={styles.quizActions}>

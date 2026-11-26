@@ -50,6 +50,6 @@ export function DraftLessonReview({ lesson, review = null, revision = "", studen
       ? <Link className="btn ghost" style={{ marginTop: 20 }} href="/aluno/aulas">← Todas as aulas</Link>
       : <PendingReviewsLink className="btn ghost" style={{ marginTop: 20 }}>← Aulas pendentes</PendingReviewsLink>}
   </div>;
-  // Design v2: "modo aula" com 6 etapas (equipe durante a validação; todos depois da liberação).
+  // Design v2: "modo aula" com 5 etapas (equipe durante a validação; todos depois da liberação).
   return <DesignSwitch v1={v1} v2={<LessonPlayerV2 lesson={lesson} mode={student ? "student" : "teacher"} review={review} revision={revision} outline={outline} />} />;
 }

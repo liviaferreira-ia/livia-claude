@@ -190,7 +190,14 @@ export default function AgendaPage() {
           </label>
         ))}
         {outcome === "other" && (
-          <textarea rows={2} placeholder="Explique o motivo para a Livia decidir" value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)} />
+          <textarea
+            rows={2}
+            placeholder="Explique o motivo para a Livia decidir"
+            value={outcomeNote}
+            onChange={(e) => setOutcomeNote(e.target.value)}
+            // Mesmo visual do `.field input` (globals.css): o reset do Tailwind tira a borda de textarea sem classe.
+            style={{ width: "100%", border: "1.5px solid var(--line)", background: "var(--panel-2)", color: "var(--ink)", borderRadius: 10, padding: "11px 13px", fontSize: 15, fontFamily: "inherit" }}
+          />
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn primary" disabled={busy || !outcome || (outcome === "other" && !outcomeNote.trim())} onClick={() => void record(session.id)}>Salvar registro</button>
@@ -246,8 +253,10 @@ export default function AgendaPage() {
       {makeupOf
         ? <button type="button" className="btn ghost" onClick={() => setMakeupOf(null)}>Cancelar reposição</button>
         : <div style={{ display: "grid", gap: 8 }}>
-            <span className="muted" style={{ fontSize: 13 }}>Aluno</span>
-            <input type="search" placeholder="Buscar aluno pelo nome" value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} />
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="agenda-busca-aluno">Aluno</label>
+              <input id="agenda-busca-aluno" type="search" placeholder="Buscar aluno pelo nome" value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} />
+            </div>
             {students.length === 0 && <span className="muted" style={{ fontSize: 13 }}>Nenhum aluno carregado. Recarregue a página.</span>}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               {students
@@ -275,8 +284,14 @@ export default function AgendaPage() {
                 })}
             </div>
           </div>}
-      <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required />
-      <input type="url" placeholder="Link do Google Meet (https://meet.google.com/...)" value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} required />
+      <div className="field" style={{ margin: 0 }}>
+        <label htmlFor="agenda-data">Data e horário</label>
+        <input id="agenda-data" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required />
+      </div>
+      <div className="field" style={{ margin: 0 }}>
+        <label htmlFor="agenda-meet">Link do Google Meet</label>
+        <input id="agenda-meet" type="url" placeholder="https://meet.google.com/abc-defg-hij" value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} required />
+      </div>
       {(!makeupOf && !studentId) || !meetUrl.trim() ? (
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
           {!makeupOf && !studentId ? "Escolha o aluno" : "Cole o link do Meet"} para liberar o agendamento.

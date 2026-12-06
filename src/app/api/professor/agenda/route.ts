@@ -1,0 +1,93 @@
+import { NextResponse } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireStaff } from "@/lib/staff-server";
+
+const MEET_PREFIX = "https://meet.google.com/";
+
+// Lista as aulas agendadas num intervalo (padrão: 14 dias atrás até 30 dias à frente).
+export async function GET(request: Request) {
+  const session = await requireStaff();
+  if (session.error) return session.error;
+
+  const url = new URL(request.url);
+  const from = url.searchParams.get("from") ?? new Date(Date.now() - 14 * 864e5).toISOString();
+  const to = url.searchParams.get("to") ?? new Date(Date.now() + 30 * 864e5).toISOString();
+  if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
+    return NextResponse.json({ error: "Período inválido." }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+  const { data: sessions, error } = await admin
+    .from("class_sessions")
+    .select("*")
+    .gte("starts_at", from)
+    .lte("starts_at", to)
+    .order("starts_at", { ascending: true });
+  if (error) return NextResponse.json({ error: "Não foi possível carregar a agenda." }, { status: 500 });
+
+  const studentIds = [...new Set((sessions ?? []).map((s) => s.student_id))];
+  const teacherIds = [...new Set((sessions ?? []).map((s) => s.teacher_id))];
+
+  const [students, teachers] = await Promise.all([
+    studentIds.length
+      ? admin.from("student_activity").select("user_id, student_name").in("user_id", studentIds)
+      : Promise.resolve({ data: [], error: null }),
+    Promise.all(teacherIds.map((id) => admin.auth.admin.getUserById(id))),
+  ]);
+
+  const studentNames = Object.fromEntries((students.data ?? []).map((s) => [s.user_id, s.student_name ?? ""]));
+  const teacherNames = Object.fromEntries(
+    teacherIds.map((id, i) => {
+      const user = teachers[i]?.data.user;
+      return [id, (user?.user_metadata?.name as string | undefined) || user?.email || "Professor(a)"];
+    }),
+  );
+
+  return NextResponse.json({ sessions: sessions ?? [], studentNames, teacherNames });
+}
+
+// Agenda uma aula. Reposição: envie makeupOf com o id da aula que gerou a reposição.
+export async function POST(request: Request) {
+  const session = await requireStaff();
+  if (session.error) return session.error;
+
+  const body = await request.json().catch(() => null);
+  const studentId = String(body?.studentId ?? "");
+  const teacherId = String(body?.teacherId ?? session.user.id);
+  const startsAt = String(body?.startsAt ?? "");
+  const meetUrl = String(body?.meetUrl ?? "").trim();
+  const makeupOf = body?.makeupOf ? String(body.makeupOf) : null;
+
+  if (!studentId) return NextResponse.json({ error: "Escolha o aluno." }, { status: 400 });
+  if (Number.isNaN(Date.parse(startsAt))) return NextResponse.json({ error: "Data e hora inválidas." }, { status: 400 });
+  if (!meetUrl.startsWith(MEET_PREFIX)) {
+    return NextResponse.json({ error: "O link precisa ser do Google Meet (https://meet.google.com/...)." }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+
+  const [student, teacher] = await Promise.all([
+    admin.from("profiles").select("role").eq("id", studentId).maybeSingle(),
+    admin.from("profiles").select("role").eq("id", teacherId).maybeSingle(),
+  ]);
+  if (student.data?.role !== "student") return NextResponse.json({ error: "Aluno não encontrado." }, { status: 404 });
+  if (teacher.data?.role !== "teacher" && teacher.data?.role !== "admin") {
+    return NextResponse.json({ error: "Professor(a) não encontrado(a)." }, { status: 404 });
+  }
+
+  if (makeupOf) {
+    const { data: original } = await admin.from("class_sessions").select("id, student_id, makeup_required").eq("id", makeupOf).maybeSingle();
+    if (!original || original.student_id !== studentId || original.makeup_required !== true) {
+      return NextResponse.json({ error: "Esta aula não gera reposição." }, { status: 400 });
+    }
+  }
+
+  const { data, error } = await admin
+    .from("class_sessions")
+    .insert({ teacher_id: teacherId, student_id: studentId, starts_at: new Date(startsAt).toISOString(), meet_url: meetUrl, makeup_of: makeupOf })
+    .select("*")
+    .single();
+  if (error || !data) return NextResponse.json({ error: "Não foi possível agendar a aula." }, { status: 500 });
+
+  return NextResponse.json({ session: data }, { status: 201 });
+}

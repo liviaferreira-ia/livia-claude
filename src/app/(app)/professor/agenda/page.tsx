@@ -250,7 +250,14 @@ export default function AgendaPage() {
           </select>}
       <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required />
       <input type="url" placeholder="Link do Google Meet (https://meet.google.com/...)" value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} required />
-      <button className="btn primary" disabled={busy || (!makeupOf && !studentId)}>Agendar</button>
+      {(!makeupOf && !studentId) || !meetUrl.trim() ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          {!makeupOf && !studentId ? "Escolha o aluno" : "Cole o link do Meet"} para liberar o agendamento.
+        </p>
+      ) : null}
+      <button className="btn gold" style={{ justifySelf: "start", minWidth: 180 }} disabled={busy || (!makeupOf && !studentId) || !meetUrl.trim()}>
+        {busy ? "Agendando…" : "Agendar aula"}
+      </button>
     </form>
 
     {dayList.length === 0 && <p className="muted">Nenhuma aula neste dia.</p>}

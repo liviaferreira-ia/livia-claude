@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AgendaCalendar, dayKey, type CalendarItem } from "@/components/AgendaCalendar";
 import { listStudentActivity, type StudentActivity } from "@/lib/activity";
 import { useProfile } from "@/lib/profile";
@@ -19,7 +19,15 @@ type ClassSession = {
   recorded_at: string | null;
 };
 
-type AgendaData = { sessions: ClassSession[]; studentNames: Record<string, string>; teacherNames: Record<string, string> };
+type TeamMember = { id: string; name: string; meetUrl: string | null };
+
+type AgendaData = {
+  sessions: ClassSession[];
+  studentNames: Record<string, string>;
+  teacherNames: Record<string, string>;
+  team: TeamMember[];
+  me: string;
+};
 
 const OUTCOME_TEXT: Record<NonNullable<ClassSession["outcome"]>, string> = {
   given: "Aula dada",
@@ -66,9 +74,15 @@ export default function AgendaPage() {
 
   // formulário de nova aula (ou reposição, quando makeupOf está preenchido)
   const [studentId, setStudentId] = useState("");
+  const [teacherId, setTeacherId] = useState(""); // vazio = quem está logado
   const [startsAt, setStartsAt] = useState("");
-  const [meetUrl, setMeetUrl] = useState("");
   const [makeupOf, setMakeupOf] = useState<ClassSession | null>(null);
+
+  // sala fixa do Meet de quem está logado
+  const [editingRoom, setEditingRoom] = useState(false);
+  const [roomInput, setRoomInput] = useState("");
+  const [roomMsg, setRoomMsg] = useState("");
+  const lastRange = useRef<{ from: string; to: string } | null>(null);
 
   // registro de aula em andamento
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -84,6 +98,7 @@ export default function AgendaPage() {
 
   // Aulas do mês visível no calendário (o calendário avisa quando o mês muda).
   const loadRange = useCallback(async (from: string, to: string) => {
+    lastRange.current = { from, to };
     try {
       setCalendar(await fetchAgenda(`?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
       setError("");
@@ -133,6 +148,32 @@ export default function AgendaPage() {
   );
   const liviaQueue = useMemo(() => (recent?.sessions ?? []).filter((s) => s.needs_livia_decision), [recent]);
 
+  // Professor da aula: o escolhido no formulário ou, por padrão, quem está logado.
+  const team = recent?.team ?? [];
+  const me = recent?.me ?? "";
+  const myRoom = team.find((t) => t.id === me)?.meetUrl ?? null;
+  const lessonTeacherId = teacherId || me;
+  const lessonTeacher = team.find((t) => t.id === lessonTeacherId);
+  const lessonRoom = lessonTeacher?.meetUrl ?? null;
+
+  async function saveRoom(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    const res = await fetch("/api/professor/sala", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ meetUrl: roomInput }),
+    });
+    const body = await res.json();
+    setBusy(false);
+    if (!res.ok) return setRoomMsg(body.error ?? "Não foi possível salvar a sala.");
+    setRoomMsg(body.updatedSessions ? `Sala salva. ${body.updatedSessions} próxima(s) aula(s) atualizada(s).` : "Sala salva.");
+    setEditingRoom(false);
+    setRoomInput("");
+    await refreshRecent();
+    if (lastRange.current) await loadRange(lastRange.current.from, lastRange.current.to);
+  }
+
   function pickDay(key: string) {
     setSelected(key);
     setStartsAt(`${key}T19:00`);
@@ -146,8 +187,8 @@ export default function AgendaPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         studentId: makeupOf?.student_id ?? studentId,
+        teacherId: lessonTeacherId,
         startsAt: new Date(startsAt).toISOString(),
-        meetUrl,
         makeupOf: makeupOf?.id ?? null,
       }),
     });
@@ -155,7 +196,6 @@ export default function AgendaPage() {
     setBusy(false);
     if (!res.ok) return setError(body.error ?? "Não foi possível agendar.");
     setError("");
-    setMeetUrl("");
     setMakeupOf(null);
     // Mostra o mês da aula nova e atualiza as pendências.
     const d = new Date(startsAt);
@@ -254,6 +294,35 @@ export default function AgendaPage() {
     <p className="muted">Clique em um dia para ver as aulas e agendar. Registre o que aconteceu logo depois de cada aula.</p>
     {error && <p className="auth-msg err" style={{ maxWidth: "none" }}>{error}</p>}
 
+    {recent && (
+      <div className="card stat" style={{ margin: "18px 0 0", display: "grid", gap: 10 }}>
+        <b>Minha sala do Meet</b>
+        {myRoom && !editingRoom ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <span className="muted" style={{ wordBreak: "break-all" }}>{myRoom}</span>
+            <a className="btn light" href={myRoom} target="_blank" rel="noreferrer">Abrir sala</a>
+            <button type="button" className="btn ghost" onClick={() => { setEditingRoom(true); setRoomInput(myRoom); setRoomMsg(""); }}>Trocar link</button>
+          </div>
+        ) : (
+          <form onSubmit={saveRoom} style={{ display: "grid", gap: 10 }}>
+            <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+              Cadastre uma vez o link fixo da sua sala. Todas as suas aulas usam esse link automaticamente.
+              Para criar: meet.google.com → Nova reunião → Criar uma reunião para depois → copiar o link.
+            </p>
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="agenda-sala">Link da sala</label>
+              <input id="agenda-sala" type="url" placeholder="https://meet.google.com/abc-defg-hij" value={roomInput} onChange={(e) => setRoomInput(e.target.value)} required />
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn gold" disabled={busy || !roomInput.trim()}>Salvar sala</button>
+              {myRoom && <button type="button" className="btn ghost" onClick={() => { setEditingRoom(false); setRoomMsg(""); }}>Cancelar</button>}
+            </div>
+          </form>
+        )}
+        {roomMsg && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{roomMsg}</p>}
+      </div>
+    )}
+
     <div style={{ margin: "18px 0" }}>
       <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} />
     </div>
@@ -274,20 +343,30 @@ export default function AgendaPage() {
                 .map((s) => <option key={s.user_id} value={s.user_id}>{s.student_name || "Aluno sem nome"}</option>)}
             </select>
           </div>}
+      {team.length > 1 && (
+        <div className="field" style={{ margin: 0 }}>
+          <label htmlFor="agenda-professor">Professor(a)</label>
+          <select id="agenda-professor" value={lessonTeacherId} onChange={(e) => setTeacherId(e.target.value)} style={FIELD_STYLE}>
+            {team.map((t) => <option key={t.id} value={t.id}>{t.name}{t.meetUrl ? "" : " (sem sala do Meet)"}</option>)}
+          </select>
+        </div>
+      )}
       <div className="field" style={{ margin: 0 }}>
         <label htmlFor="agenda-data">Data e horário</label>
         <input id="agenda-data" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required />
       </div>
-      <div className="field" style={{ margin: 0 }}>
-        <label htmlFor="agenda-meet">Link do Google Meet</label>
-        <input id="agenda-meet" type="url" placeholder="https://meet.google.com/abc-defg-hij" value={meetUrl} onChange={(e) => setMeetUrl(e.target.value)} required />
-      </div>
-      {(!makeupOf && !studentId) || !meetUrl.trim() ? (
-        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-          {!makeupOf && !studentId ? "Escolha o aluno" : "Cole o link do Meet"} para liberar o agendamento.
-        </p>
-      ) : null}
-      <button className="btn gold" style={{ justifySelf: "start", minWidth: 180 }} disabled={busy || (!makeupOf && !studentId) || !meetUrl.trim()}>
+      {lessonRoom && <p className="muted" style={{ margin: 0, fontSize: 13 }}>A aula usa a sala do Meet de {lessonTeacher?.name}.</p>}
+      {(() => {
+        const missing = !makeupOf && !studentId
+          ? "Escolha o aluno para liberar o agendamento."
+          : !lessonRoom
+            ? (lessonTeacherId === me ? "Cadastre sua sala do Meet (no alto da página) para liberar o agendamento." : `${lessonTeacher?.name ?? "Este professor"} ainda não cadastrou a sala do Meet.`)
+            : !startsAt
+              ? "Escolha a data e o horário."
+              : "";
+        return missing ? <p className="muted" style={{ margin: 0, fontSize: 13 }}>{missing}</p> : null;
+      })()}
+      <button className="btn gold" style={{ justifySelf: "start", minWidth: 180 }} disabled={busy || (!makeupOf && !studentId) || !lessonRoom || !startsAt}>
         {busy ? "Agendando…" : "Agendar aula"}
       </button>
     </form>

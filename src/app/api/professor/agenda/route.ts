@@ -25,8 +25,16 @@ export async function GET(request: Request) {
     .order("starts_at", { ascending: true });
   if (error) return NextResponse.json({ error: "Não foi possível carregar a agenda." }, { status: 500 });
 
+  // Equipe atual (professores e administradores) e a sala fixa do Meet de cada um.
+  const [staff, rooms] = await Promise.all([
+    admin.from("profiles").select("id").in("role", ["teacher", "admin"]),
+    admin.from("teacher_meet_rooms").select("teacher_id, meet_url"),
+  ]);
+  if (staff.error || rooms.error) return NextResponse.json({ error: "Não foi possível carregar a equipe." }, { status: 500 });
+  const staffIds = (staff.data ?? []).map((p) => p.id as string);
+
   const studentIds = [...new Set((sessions ?? []).map((s) => s.student_id))];
-  const teacherIds = [...new Set((sessions ?? []).map((s) => s.teacher_id))];
+  const teacherIds = [...new Set([...staffIds, ...(sessions ?? []).map((s) => s.teacher_id)])];
 
   const [students, teachers] = await Promise.all([
     studentIds.length
@@ -36,43 +44,49 @@ export async function GET(request: Request) {
   ]);
 
   const studentNames = Object.fromEntries((students.data ?? []).map((s) => [s.user_id, s.student_name ?? ""]));
-  const teacherNames = Object.fromEntries(
+  const teacherNames: Record<string, string> = Object.fromEntries(
     teacherIds.map((id, i) => {
       const user = teachers[i]?.data.user;
       return [id, (user?.user_metadata?.name as string | undefined) || user?.email || "Professor(a)"];
     }),
   );
+  const roomOf = Object.fromEntries((rooms.data ?? []).map((r) => [r.teacher_id, r.meet_url]));
+  const team = staffIds
+    .map((id) => ({ id, name: teacherNames[id], meetUrl: (roomOf[id] as string | undefined) ?? null }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 
-  return NextResponse.json({ sessions: sessions ?? [], studentNames, teacherNames });
+  return NextResponse.json({ sessions: sessions ?? [], studentNames, teacherNames, team, me: session.user.id });
 }
 
-// Agenda uma aula. Reposição: envie makeupOf com o id da aula que gerou a reposição.
+// Agenda uma aula. O link do Meet vem da sala fixa do professor (teacher_meet_rooms).
+// Reposição: envie makeupOf com o id da aula que gerou a reposição.
 export async function POST(request: Request) {
   const session = await requireStaff();
   if (session.error) return session.error;
 
   const body = await request.json().catch(() => null);
   const studentId = String(body?.studentId ?? "");
-  const teacherId = String(body?.teacherId ?? session.user.id);
+  const teacherId = String(body?.teacherId || session.user.id);
   const startsAt = String(body?.startsAt ?? "");
-  const meetUrl = String(body?.meetUrl ?? "").trim();
   const makeupOf = body?.makeupOf ? String(body.makeupOf) : null;
 
   if (!studentId) return NextResponse.json({ error: "Escolha o aluno." }, { status: 400 });
   if (Number.isNaN(Date.parse(startsAt))) return NextResponse.json({ error: "Data e hora inválidas." }, { status: 400 });
-  if (!meetUrl.startsWith(MEET_PREFIX)) {
-    return NextResponse.json({ error: "O link precisa ser do Google Meet (https://meet.google.com/...)." }, { status: 400 });
-  }
 
   const admin = createAdminClient();
 
-  const [student, teacher] = await Promise.all([
+  const [student, teacher, room] = await Promise.all([
     admin.from("profiles").select("role").eq("id", studentId).maybeSingle(),
     admin.from("profiles").select("role").eq("id", teacherId).maybeSingle(),
+    admin.from("teacher_meet_rooms").select("meet_url").eq("teacher_id", teacherId).maybeSingle(),
   ]);
   if (student.data?.role !== "student") return NextResponse.json({ error: "Aluno não encontrado." }, { status: 404 });
   if (teacher.data?.role !== "teacher" && teacher.data?.role !== "admin") {
     return NextResponse.json({ error: "Professor(a) não encontrado(a)." }, { status: 404 });
+  }
+  const meetUrl = room.data?.meet_url as string | undefined;
+  if (!meetUrl || !meetUrl.startsWith(MEET_PREFIX)) {
+    return NextResponse.json({ error: "Este professor ainda não cadastrou a sala do Meet." }, { status: 400 });
   }
 
   if (makeupOf) {

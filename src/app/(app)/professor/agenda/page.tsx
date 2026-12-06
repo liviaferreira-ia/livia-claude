@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { AgendaCalendar, dayKey, type CalendarItem } from "@/components/AgendaCalendar";
 import { listStudentActivity, type StudentActivity } from "@/lib/activity";
 import { useProfile } from "@/lib/profile";
 
@@ -31,23 +32,27 @@ function when(value: string) {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
-// Valor para <input type="datetime-local"> no fuso do navegador (horário de Brasília para a equipe).
-function localInputValue(date: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function toneOf(s: ClassSession): CalendarItem["tone"] {
+  if (!s.recorded_at) return "pending";
+  if (s.outcome === "given") return "done";
+  if (s.outcome === "other") return "bad";
+  return "att";
 }
 
 export default function AgendaPage() {
   const { ready, isTeacher } = useProfile();
-  const [data, setData] = useState<AgendaData | null>(null);
+  const [calendar, setCalendar] = useState<AgendaData | null>(null);
+  const [recent, setRecent] = useState<AgendaData | null>(null);
   const [students, setStudents] = useState<StudentActivity[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(0);
+
+  const [selected, setSelected] = useState(dayKey(new Date()));
 
   // formulário de nova aula (ou reposição, quando makeupOf está preenchido)
   const [studentId, setStudentId] = useState("");
   const [startsAt, setStartsAt] = useState("");
-  const [now, setNow] = useState(0);
   const [meetUrl, setMeetUrl] = useState("");
   const [makeupOf, setMakeupOf] = useState<ClassSession | null>(null);
 
@@ -56,33 +61,68 @@ export default function AgendaPage() {
   const [outcome, setOutcome] = useState<ClassSession["outcome"]>(null);
   const [outcomeNote, setOutcomeNote] = useState("");
 
-  async function refresh() {
-    setNow(Date.now());
-    const res = await fetch("/api/professor/agenda");
+  const fetchAgenda = useCallback(async (query: string) => {
+    const res = await fetch(`/api/professor/agenda${query}`);
     const body = await res.json();
-    if (!res.ok) return setError(body.error ?? "Erro ao carregar a agenda.");
-    setError("");
-    setData(body);
-  }
+    if (!res.ok) throw new Error(body.error ?? "Erro ao carregar a agenda.");
+    return body as AgendaData;
+  }, []);
+
+  // Aulas do mês visível no calendário (o calendário avisa quando o mês muda).
+  const loadRange = useCallback(async (from: string, to: string) => {
+    try {
+      setCalendar(await fetchAgenda(`?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar a agenda.");
+    }
+  }, [fetchAgenda]);
+
+  // Lista de pendências: aulas recentes e próximas.
+  const refreshRecent = useCallback(async () => {
+    setNow(Date.now());
+    try {
+      setRecent(await fetchAgenda(""));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar a agenda.");
+    }
+  }, [fetchAgenda]);
 
   useEffect(() => {
     if (!ready || !isTeacher) return;
     const timer = window.setTimeout(() => {
-      setStartsAt(localInputValue(new Date(Date.now() + 36e5)));
-      void refresh();
+      setStartsAt(`${dayKey(new Date())}T19:00`);
+      void refreshRecent();
       void listStudentActivity().then(({ data: rows }) => setStudents(rows));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [ready, isTeacher]);
+  }, [ready, isTeacher, refreshRecent]);
 
-  const { upcoming, pending, liviaQueue } = useMemo(() => {
-    const sessions = data?.sessions ?? [];
-    return {
-      upcoming: sessions.filter((s) => Date.parse(s.starts_at) >= now - 3 * 36e5 && !s.recorded_at),
-      pending: sessions.filter((s) => Date.parse(s.starts_at) < now - 3 * 36e5 && !s.recorded_at),
-      liviaQueue: sessions.filter((s) => s.needs_livia_decision),
-    };
-  }, [data, now]);
+  const calendarItems: CalendarItem[] = useMemo(
+    () => (calendar?.sessions ?? []).map((s) => ({
+      id: s.id,
+      starts_at: s.starts_at,
+      label: calendar?.studentNames[s.student_id] || "Aluno",
+      tone: toneOf(s),
+    })),
+    [calendar],
+  );
+
+  const dayList = useMemo(
+    () => (calendar?.sessions ?? []).filter((s) => dayKey(new Date(s.starts_at)) === selected),
+    [calendar, selected],
+  );
+
+  const pending = useMemo(
+    () => (recent?.sessions ?? []).filter((s) => Date.parse(s.starts_at) < now - 3 * 36e5 && !s.recorded_at),
+    [recent, now],
+  );
+  const liviaQueue = useMemo(() => (recent?.sessions ?? []).filter((s) => s.needs_livia_decision), [recent]);
+
+  function pickDay(key: string) {
+    setSelected(key);
+    setStartsAt(`${key}T19:00`);
+  }
 
   async function schedule(event: FormEvent) {
     event.preventDefault();
@@ -103,7 +143,11 @@ export default function AgendaPage() {
     setError("");
     setMeetUrl("");
     setMakeupOf(null);
-    await refresh();
+    // Mostra o mês da aula nova e atualiza as pendências.
+    const d = new Date(startsAt);
+    await loadRange(new Date(d.getFullYear(), d.getMonth(), 1 - 7).toISOString(), new Date(d.getFullYear(), d.getMonth() + 1, 7).toISOString());
+    await refreshRecent();
+    setSelected(dayKey(d));
   }
 
   async function record(id: string) {
@@ -120,7 +164,8 @@ export default function AgendaPage() {
     setRecordingId(null);
     setOutcome(null);
     setOutcomeNote("");
-    await refresh();
+    await refreshRecent();
+    setCalendar(calendar ? { ...calendar, sessions: calendar.sessions.map((s) => (s.id === id ? body.session : s)) } : calendar);
   }
 
   function startMakeup(session: ClassSession) {
@@ -132,7 +177,7 @@ export default function AgendaPage() {
   if (!ready) return <div className="view"><p className="muted">Carregando…</p></div>;
   if (!isTeacher) return <div className="view"><p>Esta área é exclusiva da equipe da escola.</p></div>;
 
-  const name = (id: string) => data?.studentNames[id] || "Aluno";
+  const name = (s: ClassSession, source: AgendaData | null) => source?.studentNames[s.student_id] || "Aluno";
 
   function renderRecordForm(session: ClassSession) {
     return (
@@ -154,14 +199,14 @@ export default function AgendaPage() {
     );
   }
 
-  function renderSession(session: ClassSession, showRecord: boolean) {
+  function renderSession(session: ClassSession, source: AgendaData | null, showRecord: boolean) {
     const open = recordingId === session.id;
     return (
       <div key={session.id} className="card stat" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
-            <b>{when(session.starts_at)}</b> · {name(session.student_id)}
-            <div className="muted" style={{ fontSize: 13 }}>Professor(a): {data?.teacherNames[session.teacher_id] ?? "—"}{session.makeup_of ? " · reposição" : ""}</div>
+            <b>{when(session.starts_at)}</b> · {name(session, source)}
+            <div className="muted" style={{ fontSize: 13 }}>Professor(a): {source?.teacherNames[session.teacher_id] ?? "—"}{session.makeup_of ? " · reposição" : ""}</div>
           </div>
           <a className="btn light" href={session.meet_url} target="_blank" rel="noreferrer">Abrir Meet</a>
         </div>
@@ -181,14 +226,22 @@ export default function AgendaPage() {
     );
   }
 
+  const selectedLabel = new Date(selected + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
+
   return <div className="view">
     <div className="eyebrow">Professor</div>
     <h1>Agenda de aulas</h1>
-    <p className="muted">Aulas ao vivo pelo Google Meet. Registre o que aconteceu logo depois de cada aula.</p>
+    <p className="muted">Clique em um dia para ver as aulas e agendar. Registre o que aconteceu logo depois de cada aula.</p>
     {error && <p className="auth-msg err" style={{ maxWidth: "none" }}>{error}</p>}
 
-    <form className="card stat" onSubmit={schedule} style={{ margin: "18px 0", display: "grid", gap: 10 }}>
-      <b>{makeupOf ? `Reposição de ${name(makeupOf.student_id)} (aula de ${when(makeupOf.starts_at)})` : "Nova aula"}</b>
+    <div style={{ margin: "18px 0" }}>
+      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} />
+    </div>
+
+    <h3 style={{ textTransform: "capitalize" }}>{selectedLabel}</h3>
+
+    <form className="card stat" onSubmit={schedule} style={{ margin: "10px 0 18px", display: "grid", gap: 10 }}>
+      <b>{makeupOf ? `Reposição de ${recent?.studentNames[makeupOf.student_id] || "aluno"} (aula de ${when(makeupOf.starts_at)})` : "Agendar aula"}</b>
       {makeupOf
         ? <button type="button" className="btn ghost" onClick={() => setMakeupOf(null)}>Cancelar reposição</button>
         : <select value={studentId} onChange={(e) => setStudentId(e.target.value)} required>
@@ -200,20 +253,16 @@ export default function AgendaPage() {
       <button className="btn primary" disabled={busy || (!makeupOf && !studentId)}>Agendar</button>
     </form>
 
+    {dayList.length === 0 && <p className="muted">Nenhuma aula neste dia.</p>}
+    {dayList.map((s) => renderSession(s, calendar, true))}
+
     {liviaQueue.length > 0 && <>
       <h3>Para a Livia decidir</h3>
-      {liviaQueue.map((s) => renderSession(s, false))}
+      {liviaQueue.map((s) => renderSession(s, recent, false))}
     </>}
 
     <h3>Aulas sem registro (passadas)</h3>
     {pending.length === 0 && <p className="muted">Nenhuma aula passada sem registro.</p>}
-    {pending.map((s) => renderSession(s, true))}
-
-    <h3>Próximas aulas</h3>
-    {upcoming.length === 0 && <p className="muted">Nenhuma aula agendada.</p>}
-    {upcoming.map((s) => renderSession(s, true))}
-
-    <h3>Já registradas</h3>
-    {(data?.sessions ?? []).filter((s) => s.recorded_at).slice(-20).reverse().map((s) => renderSession(s, false))}
+    {pending.map((s) => renderSession(s, recent, true))}
   </div>;
 }

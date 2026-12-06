@@ -48,6 +48,7 @@ const STUDENT: Item[] = [
     { href: "/aluno/roleplay", label: "Roleplay por voz" },
     { href: "/aluno/pronuncia", label: "Pronúncia" },
   ] },
+  { label: "Aulas ao vivo", icon: "calendar", href: "/aluno/agenda" },
   { label: "Progresso", icon: "chart", href: "/aluno/progresso" },
   { label: "Professora", icon: "chat", href: "/aluno/professor" },
 ];

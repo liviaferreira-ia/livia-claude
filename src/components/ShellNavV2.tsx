@@ -20,6 +20,7 @@ const ICONS = {
   chat: svg(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />),
   users: svg(<><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>),
   star: svg(<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z" />),
+  calendar: svg(<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>),
   list: svg(<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />),
   pulse: svg(<path d="M22 12h-4l-3 9L9 3l-3 9H2" />),
   eye: svg(<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>),
@@ -55,6 +56,7 @@ const TEACHER: { section?: string; items: Item[] }[] = [
   { items: [
     { label: "Aulas para revisar", icon: "course", href: "/professor/aulas" },
     { label: "Alunos", icon: "users", href: "/professor/alunos" },
+    { label: "Agenda de aulas", icon: "calendar", href: "/professor/agenda" },
     { label: "Recados", icon: "chat", href: "/professor" },
     { label: "Atividades especiais", icon: "star", href: "/professor/atividades-especiais" },
   ] },

@@ -28,6 +28,20 @@ const OUTCOME_TEXT: Record<NonNullable<ClassSession["outcome"]>, string> = {
   other: "Outro motivo (Livia decide)",
 };
 
+// Mesmo visual do `.field input` (globals.css). O reset do Tailwind (preflight) tira borda e fundo
+// de select/textarea, e o projeto só devolve a aparência para `input` dentro de `.field`.
+const FIELD_STYLE = {
+  width: "100%",
+  marginTop: 5,
+  border: "1.5px solid var(--line)",
+  background: "var(--panel-2)",
+  color: "var(--ink)",
+  borderRadius: 10,
+  padding: "11px 13px",
+  fontSize: 15,
+  fontFamily: "inherit",
+} as const;
+
 function when(value: string) {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
@@ -52,7 +66,6 @@ export default function AgendaPage() {
 
   // formulário de nova aula (ou reposição, quando makeupOf está preenchido)
   const [studentId, setStudentId] = useState("");
-  const [studentQuery, setStudentQuery] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [meetUrl, setMeetUrl] = useState("");
   const [makeupOf, setMakeupOf] = useState<ClassSession | null>(null);
@@ -195,8 +208,7 @@ export default function AgendaPage() {
             placeholder="Explique o motivo para a Livia decidir"
             value={outcomeNote}
             onChange={(e) => setOutcomeNote(e.target.value)}
-            // Mesmo visual do `.field input` (globals.css): o reset do Tailwind tira a borda de textarea sem classe.
-            style={{ width: "100%", border: "1.5px solid var(--line)", background: "var(--panel-2)", color: "var(--ink)", borderRadius: 10, padding: "11px 13px", fontSize: 15, fontFamily: "inherit" }}
+            style={FIELD_STYLE}
           />
         )}
         <div style={{ display: "flex", gap: 8 }}>
@@ -252,37 +264,15 @@ export default function AgendaPage() {
       <b>{makeupOf ? `Reposição de ${recent?.studentNames[makeupOf.student_id] || "aluno"} (aula de ${when(makeupOf.starts_at)})` : "Agendar aula"}</b>
       {makeupOf
         ? <button type="button" className="btn ghost" onClick={() => setMakeupOf(null)}>Cancelar reposição</button>
-        : <div style={{ display: "grid", gap: 8 }}>
-            <div className="field" style={{ margin: 0 }}>
-              <label htmlFor="agenda-busca-aluno">Aluno</label>
-              <input id="agenda-busca-aluno" type="search" placeholder="Buscar aluno pelo nome" value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)} />
-            </div>
-            {students.length === 0 && <span className="muted" style={{ fontSize: 13 }}>Nenhum aluno carregado. Recarregue a página.</span>}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              {students
-                .filter((s) => (s.student_name || "").toLowerCase().includes(studentQuery.trim().toLowerCase()))
-                .map((s) => {
-                  const chosen = s.user_id === studentId;
-                  return (
-                    <button
-                      key={s.user_id}
-                      type="button"
-                      onClick={() => setStudentId(s.user_id)}
-                      style={{
-                        padding: "8px 14px",
-                        borderRadius: 999,
-                        border: chosen ? "2px solid #8b1e3f" : "1px solid #d9d2c6",
-                        background: chosen ? "#8b1e3f" : "#fff",
-                        color: chosen ? "#fff" : "#1f2a3d",
-                        cursor: "pointer",
-                        fontWeight: chosen ? 700 : 500,
-                      }}
-                    >
-                      {s.student_name || "Aluno sem nome"}
-                    </button>
-                  );
-                })}
-            </div>
+        : <div className="field" style={{ margin: 0 }}>
+            <label htmlFor="agenda-aluno">Aluno</label>
+            {/* `.field` só estiliza input; o select recebe o mesmo visual aqui (o reset do Tailwind tira a borda). */}
+            <select id="agenda-aluno" value={studentId} onChange={(e) => setStudentId(e.target.value)} required style={FIELD_STYLE}>
+              <option value="">{students.length === 0 ? "Nenhum aluno carregado. Recarregue a página." : "Escolha o aluno"}</option>
+              {[...students]
+                .sort((a, b) => (a.student_name || "").localeCompare(b.student_name || "", "pt-BR"))
+                .map((s) => <option key={s.user_id} value={s.user_id}>{s.student_name || "Aluno sem nome"}</option>)}
+            </select>
           </div>}
       <div className="field" style={{ margin: 0 }}>
         <label htmlFor="agenda-data">Data e horário</label>

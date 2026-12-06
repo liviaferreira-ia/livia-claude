@@ -110,6 +110,7 @@ const teacherNav: { section: string; items: NavItem[] }[] = [
     section: "Professor",
     items: [
       { href: "/professor/alunos", label: "Alunos", icon: I.users },
+      { href: "/professor/agenda", label: "Agenda de aulas", icon: I.book },
       { href: "/professor/aulas", label: "Aulas para revisar", icon: I.book },
       { href: "/professor/atividades-especiais", label: "Atividades especiais", icon: I.star, nested: true },
       { href: "/professor/operacional", label: "Operacional", icon: I.pulse },

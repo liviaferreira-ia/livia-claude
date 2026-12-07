@@ -27,10 +27,12 @@ export async function GET(request: Request) {
     .order("starts_at", { ascending: true });
   if (error) return NextResponse.json({ error: "Não foi possível carregar a agenda." }, { status: 500 });
 
-  // Equipe atual (professores e administradores) e a sala fixa do Meet de cada um.
-  const [staff, rooms] = await Promise.all([
+  // Equipe atual (professores e administradores), a sala fixa do Meet de cada um
+  // e se quem está logado já conectou o Google (para o relatório de presença).
+  const [staff, rooms, google] = await Promise.all([
     admin.from("profiles").select("id").in("role", ["teacher", "admin"]),
     admin.from("teacher_meet_rooms").select("teacher_id, meet_url"),
+    admin.from("teacher_google_connections").select("google_email, connected_at").eq("teacher_id", session.user.id).maybeSingle(),
   ]);
   if (staff.error || rooms.error) return NextResponse.json({ error: "Não foi possível carregar a equipe." }, { status: 500 });
   const staffIds = (staff.data ?? []).map((p) => p.id as string);
@@ -58,7 +60,9 @@ export async function GET(request: Request) {
     .map((id) => ({ id, name: teacherNames[id], meetUrl: (roomOf[id] as string | undefined) ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 
-  return NextResponse.json({ sessions: sessions ?? [], studentNames, teacherNames, team, me: session.user.id });
+  const myGoogle = google.data ? { email: google.data.google_email as string | null, connectedAt: google.data.connected_at as string } : null;
+
+  return NextResponse.json({ sessions: sessions ?? [], studentNames, teacherNames, team, me: session.user.id, myGoogle });
 }
 
 // Agenda uma aula. O link do Meet vem da sala fixa do professor (teacher_meet_rooms).

@@ -1,0 +1,58 @@
+import { randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { requireStaff } from "@/lib/staff-server";
+import { SITE_URL } from "@/lib/site";
+import { GOOGLE_REDIRECT_URI, GOOGLE_SCOPES, GoogleError, googleClient, revokeToken } from "@/lib/google-meet-server";
+
+const STATE_COOKIE = "cs_google_state"; // o callback usa o mesmo nome
+
+// Leva o professor para a tela de autorização do Google (somente leitura do Meet).
+export async function GET() {
+  const session = await requireStaff();
+  if (session.error) return NextResponse.redirect(`${SITE_URL}/login`);
+
+  let clientId: string;
+  try {
+    ({ clientId } = await googleClient());
+  } catch (err) {
+    const motivo = err instanceof GoogleError ? err.message : "Erro ao preparar a conexão.";
+    return NextResponse.redirect(`${SITE_URL}/professor/agenda?google=erro&motivo=${encodeURIComponent(motivo)}`);
+  }
+
+  // state amarrado a esta pessoa: o callback só aceita se voltar o mesmo valor, para o mesmo usuário.
+  const state = randomBytes(24).toString("hex");
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: GOOGLE_REDIRECT_URI,
+    response_type: "code",
+    scope: GOOGLE_SCOPES.join(" "),
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "true",
+    state,
+  });
+
+  const response = NextResponse.redirect(url);
+  response.cookies.set(STATE_COOKIE, `${state}.${session.user.id}`, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/api/professor/google",
+    maxAge: 600,
+  });
+  return response;
+}
+
+// Desconecta: revoga a autorização no Google e apaga o token guardado.
+export async function DELETE() {
+  const session = await requireStaff();
+  if (session.error) return session.error;
+
+  const admin = createAdminClient();
+  const { data } = await admin.from("teacher_google_connections").select("refresh_token").eq("teacher_id", session.user.id).maybeSingle();
+  if (data?.refresh_token) await revokeToken(data.refresh_token);
+  const { error } = await admin.from("teacher_google_connections").delete().eq("teacher_id", session.user.id);
+  if (error) return NextResponse.json({ error: "Não foi possível desconectar." }, { status: 500 });
+  return NextResponse.json({ disconnected: true });
+}

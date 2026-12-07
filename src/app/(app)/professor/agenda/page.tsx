@@ -27,7 +27,15 @@ type AgendaData = {
   teacherNames: Record<string, string>;
   team: TeamMember[];
   me: string;
+  myGoogle: { email: string | null; connectedAt: string } | null;
 };
+
+type MeetPerson = { name: string; kind: string; joinedAt: string | null; leftAt: string | null; minutes: number; sessions: number };
+type MeetReport =
+  | { ok: true; meetingCode: string; googleEmail: string | null; space: string; meetings: { startedAt: string | null; endedAt: string | null; minutes: number | null; people: MeetPerson[] }[] }
+  | { ok: false; stage: string; status?: number | null; message: string };
+
+const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
 
 const OUTCOME_TEXT: Record<NonNullable<ClassSession["outcome"]>, string> = {
   given: "Aula dada",
@@ -93,6 +101,11 @@ export default function AgendaPage() {
 
   // aula aberta na janela de detalhes (clique na aula do calendário)
   const [openId, setOpenId] = useState<string | null>(null);
+
+  // conexão com o Google Meet (teste de presença)
+  const [googleMsg, setGoogleMsg] = useState("");
+  const [meetReport, setMeetReport] = useState<MeetReport | null>(null);
+  const [testing, setTesting] = useState(false);
 
   // edição e cancelamento de aula (uma aula por vez)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -167,6 +180,18 @@ export default function AgendaPage() {
   const liviaQueue = useMemo(() => (recent?.sessions ?? []).filter((s) => s.needs_livia_decision), [recent]);
 
   const openSession = openId ? (calendar?.sessions ?? []).find((s) => s.id === openId) ?? null : null;
+
+  // Volta da tela do Google: ?google=conectado|erro&motivo=... vira aviso e sai da barra de endereço.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const result = params.get("google");
+      if (!result) return;
+      setGoogleMsg(result === "conectado" ? "Google conectado. Agora clique em Testar relatório do Meet." : `Não conectou: ${params.get("motivo") ?? "erro desconhecido"}`);
+      window.history.replaceState(null, "", window.location.pathname);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Esc fecha a janela de detalhes.
   useEffect(() => {
@@ -269,6 +294,23 @@ export default function AgendaPage() {
       setEditStartsAt(toLocalInput(session.starts_at));
     }
     if (mode === "cancel") setCancelReason("");
+  }
+
+  async function testMeet() {
+    setTesting(true);
+    setMeetReport(null);
+    const res = await fetch("/api/professor/google/teste");
+    const body = await res.json().catch(() => ({ ok: false, stage: "rede", message: "Sem resposta do servidor." }));
+    setTesting(false);
+    setMeetReport(body as MeetReport);
+  }
+
+  async function disconnectGoogle() {
+    if (!window.confirm("Desconectar o Google Meet? A plataforma deixa de ler a presença das aulas.")) return;
+    const res = await fetch("/api/professor/google/conectar", { method: "DELETE" });
+    setGoogleMsg(res.ok ? "Google desconectado." : "Não foi possível desconectar.");
+    setMeetReport(null);
+    await refreshRecent();
   }
 
   async function reloadAgenda() {
@@ -452,6 +494,54 @@ export default function AgendaPage() {
           </form>
         )}
         {roomMsg && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{roomMsg}</p>}
+      </div>
+    )}
+
+    {recent && myRoom && (
+      <div className="card stat" style={{ margin: "12px 0 0", display: "grid", gap: 10 }}>
+        <b>Presença pelo Google Meet (teste)</b>
+        {recent.myGoogle ? (
+          <>
+            <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+              Conectado{recent.myGoogle.email ? ` como ${recent.myGoogle.email}` : ""}. O teste busca as últimas reuniões da sua sala e mostra quem entrou e quanto tempo ficou.
+            </p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="btn gold" disabled={testing} onClick={() => void testMeet()}>{testing ? "Consultando o Google…" : "Testar relatório do Meet"}</button>
+              <button type="button" className="btn ghost" onClick={() => void disconnectGoogle()}>Desconectar</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted" style={{ margin: 0, fontSize: 14 }}>
+              Conecte a conta Google dona da sala do Meet para a plataforma ler quem entrou nas aulas e quanto tempo ficou. É só leitura.
+            </p>
+            <a className="btn gold" style={{ justifySelf: "start" }} href="/api/professor/google/conectar">Conectar Google Meet</a>
+          </>
+        )}
+        {googleMsg && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{googleMsg}</p>}
+
+        {meetReport && !meetReport.ok && (
+          <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>
+            Não funcionou (etapa: {meetReport.stage}{meetReport.status ? `, código ${meetReport.status}` : ""}): {meetReport.message}
+          </p>
+        )}
+        {meetReport && meetReport.ok && meetReport.meetings.length === 0 && (
+          <p style={{ margin: 0 }}>A conexão funciona, mas o Google não tem reuniões registradas nesta sala. Faça uma reunião de alguns minutos e teste de novo uns 10 minutos depois de sair.</p>
+        )}
+        {meetReport && meetReport.ok && meetReport.meetings.map((m, i) => (
+          <div key={i} style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+            <b>{m.startedAt ? when(m.startedAt) : "—"} → {m.endedAt ? clock(m.endedAt) : "em andamento"}</b>
+            <span className="muted"> · {m.minutes ?? "—"} min</span>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {m.people.map((p, j) => (
+                <li key={j} style={{ fontSize: 14 }}>
+                  {p.name} <span className="muted">({p.kind})</span> · entrou {clock(p.joinedAt)} · saiu {clock(p.leftAt)} · <b>{p.minutes} min</b>
+                  {p.sessions > 1 ? <span className="muted"> em {p.sessions} entradas</span> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </div>
     )}
 

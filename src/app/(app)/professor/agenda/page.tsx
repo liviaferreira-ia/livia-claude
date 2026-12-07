@@ -35,6 +35,11 @@ type MeetReport =
   | { ok: true; meetingCode: string; googleEmail: string | null; space: string; meetings: { startedAt: string | null; endedAt: string | null; minutes: number | null; people: MeetPerson[] }[] }
   | { ok: false; stage: string; status?: number | null; message: string };
 
+type PreviewMatch = { studentId: string; studentName: string; by: string } | { ambiguous: string[] } | null;
+type AgendaPreview =
+  | { ok: true; total: number; events: { eventId: string; summary: string; start: string; end: string; minutes: number; recurring: boolean; guests: number; meet: string; match: PreviewMatch; alreadyImported: boolean }[] }
+  | { ok: false; stage: string; status?: number | null; message: string };
+
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
 
 const OUTCOME_TEXT: Record<NonNullable<ClassSession["outcome"]>, string> = {
@@ -106,6 +111,8 @@ export default function AgendaPage() {
   const [googleMsg, setGoogleMsg] = useState("");
   const [meetReport, setMeetReport] = useState<MeetReport | null>(null);
   const [testing, setTesting] = useState(false);
+  const [agendaPreview, setAgendaPreview] = useState<AgendaPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
 
   // edição e cancelamento de aula (uma aula por vez)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -303,6 +310,15 @@ export default function AgendaPage() {
     const body = await res.json().catch(() => ({ ok: false, stage: "rede", message: "Sem resposta do servidor." }));
     setTesting(false);
     setMeetReport(body as MeetReport);
+  }
+
+  async function previewAgenda() {
+    setPreviewing(true);
+    setAgendaPreview(null);
+    const res = await fetch("/api/professor/google/agenda-previa");
+    const body = await res.json().catch(() => ({ ok: false, stage: "rede", message: "Sem resposta do servidor." }));
+    setPreviewing(false);
+    setAgendaPreview(body as AgendaPreview);
   }
 
   async function disconnectGoogle() {
@@ -507,6 +523,7 @@ export default function AgendaPage() {
             </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="btn gold" disabled={testing} onClick={() => void testMeet()}>{testing ? "Consultando o Google…" : "Testar relatório do Meet"}</button>
+              <button type="button" className="btn light" disabled={previewing} onClick={() => void previewAgenda()}>{previewing ? "Lendo a agenda…" : "Prévia da importação do Google Agenda"}</button>
               <button type="button" className="btn ghost" onClick={() => void disconnectGoogle()}>Desconectar</button>
             </div>
           </>
@@ -520,6 +537,27 @@ export default function AgendaPage() {
         )}
         {googleMsg && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{googleMsg}</p>}
 
+        {agendaPreview && !agendaPreview.ok && (
+          <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>Prévia não carregou (etapa: {agendaPreview.stage}): {agendaPreview.message}</p>
+        )}
+        {agendaPreview && agendaPreview.ok && (
+          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 6 }}>
+            <b>Prévia do Google Agenda: {agendaPreview.total} evento(s), de 7 dias atrás até 4 semanas à frente. Nada foi importado ainda.</b>
+            {agendaPreview.events.map((e) => (
+              <div key={e.eventId} style={{ fontSize: 14, padding: "6px 0", borderBottom: "1px dashed var(--line)" }}>
+                <b>{when(e.start)}</b> · {e.minutes} min · {e.summary}
+                {e.recurring ? <span className="muted"> · repete</span> : null}
+                <span className="muted"> · {e.meet}{e.guests ? ` · ${e.guests} convidado(s)` : ""}</span>
+                <div>
+                  {e.alreadyImported ? <span className="flag ok">já importado</span>
+                    : e.match && "studentId" in e.match ? <span className="flag ok">aluno: {e.match.studentName} <span className="muted">({e.match.by})</span></span>
+                      : e.match && "ambiguous" in e.match ? <span className="flag att">ambíguo: {e.match.ambiguous.join(" ou ")}</span>
+                        : <span className="flag bad">aluno não reconhecido</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {meetReport && !meetReport.ok && (
           <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>
             Não funcionou (etapa: {meetReport.stage}{meetReport.status ? `, código ${meetReport.status}` : ""}): {meetReport.message}

@@ -7,7 +7,13 @@ import { SITE_URL } from "@/lib/site";
 // quem entrou e quanto tempo ficou. Usa a autorização do dono da sala do Meet.
 
 export const GOOGLE_REDIRECT_URI = `${SITE_URL}/api/professor/google/callback`;
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/meetings.space.readonly"];
+export const GOOGLE_SCOPES = [
+  "openid",
+  "email",
+  "https://www.googleapis.com/auth/meetings.space.readonly",
+  "https://www.googleapis.com/auth/calendar.events.readonly",
+];
+export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly";
 const MEET_API = "https://meet.googleapis.com/v2";
 
 export class GoogleError extends Error {
@@ -133,6 +139,48 @@ export function presentMinutes(sessions: { startTime?: string; endTime?: string 
   }
   if (end >= 0) total += end - start;
   return Math.round(total / 6000) / 10;
+}
+
+export type CalendarEvent = {
+  id: string;
+  summary: string;
+  start: string;
+  end: string;
+  recurring: boolean;
+  attendees: { email: string; name: string | null; organizer: boolean; self: boolean }[];
+  meetUrl: string | null;
+};
+
+/** Eventos com horário (não os de dia inteiro) da agenda principal, já com as repetições abertas. */
+export async function listCalendarEvents(accessToken: string, timeMin: string, timeMax: string, max = 500): Promise<CalendarEvent[]> {
+  const out: CalendarEvent[] = [];
+  let pageToken = "";
+  do {
+    const params = new URLSearchParams({ singleEvents: "true", orderBy: "startTime", timeMin, timeMax, maxResults: "250" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new GoogleError(`${res.status} ${body.error?.status ?? ""}: ${body.error?.message ?? "sem mensagem do Google"}`.trim(), "agenda", res.status);
+    for (const e of body.items ?? []) {
+      if (e.status === "cancelled" || !e.start?.dateTime || !e.end?.dateTime) continue;
+      const text = `${e.location ?? ""} ${e.description ?? ""}`;
+      const meetUrl = e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p: { entryPointType?: string; uri?: string }) => p.entryPointType === "video")?.uri
+        ?? text.match(/https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}/i)?.[0] ?? null;
+      out.push({
+        id: e.id,
+        summary: e.summary ?? "(sem título)",
+        start: e.start.dateTime,
+        end: e.end.dateTime,
+        recurring: Boolean(e.recurringEventId),
+        attendees: (e.attendees ?? []).map((a: { email?: string; displayName?: string; organizer?: boolean; self?: boolean }) => ({
+          email: (a.email ?? "").toLowerCase(), name: a.displayName ?? null, organizer: Boolean(a.organizer), self: Boolean(a.self),
+        })),
+        meetUrl,
+      });
+    }
+    pageToken = body.nextPageToken ?? "";
+  } while (pageToken && out.length < max);
+  return out;
 }
 
 export function meetingCodeFrom(url: string) {

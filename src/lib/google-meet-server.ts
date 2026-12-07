@@ -113,6 +113,28 @@ type ConferenceRecord = { name: string; startTime?: string; endTime?: string };
 
 const minutesBetween = (a?: string, b?: string) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 6000) / 10 : null);
 
+/**
+ * Minutos em que a pessoa esteve na reunião: junta os períodos que se sobrepõem.
+ * Somar as sessões contava em dobro quem entrou por dois aparelhos ao mesmo tempo
+ * (ex.: 88,6 min numa reunião de 46,5 min, visto em 07/12/2026).
+ */
+export function presentMinutes(sessions: { startTime?: string; endTime?: string }[]) {
+  const spans = sessions
+    .filter((s) => s.startTime && s.endTime)
+    .map((s) => [Date.parse(s.startTime as string), Date.parse(s.endTime as string)] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let start = -1;
+  let end = -1;
+  for (const [s, e] of spans) {
+    if (end < 0) { start = s; end = e; }
+    else if (s <= end) end = Math.max(end, e);
+    else { total += end - start; start = s; end = e; }
+  }
+  if (end >= 0) total += end - start;
+  return Math.round(total / 6000) / 10;
+}
+
 export function meetingCodeFrom(url: string) {
   return url.match(/meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})/i)?.[1]?.toLowerCase() ?? null;
 }
@@ -129,13 +151,13 @@ export async function attendanceReport(accessToken: string, meetingCode: string,
     const people = [];
     for (const p of participants) {
       const sessions = await listAll<Session>(accessToken, `${p.name}/participantSessions`, "participantSessions", "sessoes");
-      const minutes = sessions.reduce((sum, s) => sum + (minutesBetween(s.startTime, s.endTime) ?? 0), 0);
+      const minutes = presentMinutes(sessions);
       people.push({
         name: p.signedinUser?.displayName ?? p.anonymousUser?.displayName ?? p.phoneUser?.displayName ?? "(sem nome)",
         kind: p.signedinUser ? "conta Google" : p.anonymousUser ? "sem login" : p.phoneUser ? "telefone" : "desconhecido",
         joinedAt: p.earliestStartTime ?? null,
         leftAt: p.latestEndTime ?? null,
-        minutes: Math.round(minutes * 10) / 10,
+        minutes,
         sessions: sessions.length,
       });
     }

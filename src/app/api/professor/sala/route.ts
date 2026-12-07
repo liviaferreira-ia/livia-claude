@@ -28,6 +28,7 @@ export async function PUT(request: Request) {
     .update({ meet_url: meetUrl })
     .eq("teacher_id", session.user.id)
     .is("recorded_at", null)
+    .is("cancelled_at", null)
     .gte("starts_at", new Date().toISOString())
     .select("id");
   if (updateError) return NextResponse.json({ error: "Sala salva, mas as próximas aulas não foram atualizadas." }, { status: 500 });

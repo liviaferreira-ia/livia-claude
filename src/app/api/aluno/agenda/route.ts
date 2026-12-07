@@ -23,6 +23,7 @@ export async function GET(request: Request) {
     .from("class_sessions")
     .select("id, starts_at, meet_url, outcome, makeup_of, makeup_required, recorded_at")
     .eq("student_id", user.id)
+    .is("cancelled_at", null)
     .gte("starts_at", from)
     .lte("starts_at", to)
     .order("starts_at", { ascending: true });

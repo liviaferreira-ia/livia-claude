@@ -21,6 +21,7 @@ export async function GET(request: Request) {
   const { data: sessions, error } = await admin
     .from("class_sessions")
     .select("*")
+    .is("cancelled_at", null)
     .gte("starts_at", from)
     .lte("starts_at", to)
     .order("starts_at", { ascending: true });

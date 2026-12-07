@@ -54,6 +54,13 @@ function when(value: string) {
   return new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
+/** ISO → valor de <input type="datetime-local"> no fuso do navegador (AAAA-MM-DDTHH:mm). */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function toneOf(s: ClassSession): CalendarItem["tone"] {
   if (!s.recorded_at) return "pending";
   if (s.outcome === "given") return "done";
@@ -86,6 +93,14 @@ export default function AgendaPage() {
 
   // aula aberta na janela de detalhes (clique na aula do calendário)
   const [openId, setOpenId] = useState<string | null>(null);
+
+  // edição e cancelamento de aula (uma aula por vez)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editStudentId, setEditStudentId] = useState("");
+  const [editTeacherId, setEditTeacherId] = useState("");
+  const [editStartsAt, setEditStartsAt] = useState("");
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
 
   // registro de aula em andamento
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -242,6 +257,57 @@ export default function AgendaPage() {
     document.getElementById("agenda-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  // Abre um modo de ação na aula e fecha os outros (registrar, editar, cancelar).
+  function chooseMode(session: ClassSession, mode: "record" | "edit" | "cancel" | null) {
+    setRecordingId(mode === "record" ? session.id : null);
+    setEditingId(mode === "edit" ? session.id : null);
+    setCancellingId(mode === "cancel" ? session.id : null);
+    if (mode === "record") { setOutcome(null); setOutcomeNote(""); }
+    if (mode === "edit") {
+      setEditStudentId(session.student_id);
+      setEditTeacherId(session.teacher_id);
+      setEditStartsAt(toLocalInput(session.starts_at));
+    }
+    if (mode === "cancel") setCancelReason("");
+  }
+
+  async function reloadAgenda() {
+    await refreshRecent();
+    if (lastRange.current) await loadRange(lastRange.current.from, lastRange.current.to);
+  }
+
+  async function saveEdit(id: string) {
+    setBusy(true);
+    const res = await fetch(`/api/professor/agenda/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ studentId: editStudentId, teacherId: editTeacherId, startsAt: new Date(editStartsAt).toISOString() }),
+    });
+    const body = await res.json();
+    setBusy(false);
+    if (!res.ok) return setError(body.error ?? "Não foi possível salvar a alteração.");
+    setError("");
+    setEditingId(null);
+    setSelected(dayKey(new Date(editStartsAt)));
+    await reloadAgenda();
+  }
+
+  async function cancelClass(id: string) {
+    setBusy(true);
+    const res = await fetch(`/api/professor/agenda/${id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: cancelReason }),
+    });
+    const body = await res.json();
+    setBusy(false);
+    if (!res.ok) return setError(body.error ?? "Não foi possível cancelar a aula.");
+    setError("");
+    setCancellingId(null);
+    setOpenId(null);
+    await reloadAgenda();
+  }
+
   if (!ready) return <div className="view"><p className="muted">Carregando…</p></div>;
   if (!isTeacher) return <div className="view"><p>Esta área é exclusiva da equipe da escola.</p></div>;
 
@@ -267,14 +333,57 @@ export default function AgendaPage() {
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn primary" disabled={busy || !outcome || (outcome === "other" && !outcomeNote.trim())} onClick={() => void record(session.id)}>Salvar registro</button>
-          <button className="btn ghost" onClick={() => setRecordingId(null)}>Cancelar</button>
+          <button className="btn ghost" onClick={() => chooseMode(session, null)}>Voltar</button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderEditForm(session: ClassSession) {
+    return (
+      <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+        <div className="field" style={{ margin: 0 }}>
+          <label htmlFor={`edit-aluno-${session.id}`}>Aluno</label>
+          <select id={`edit-aluno-${session.id}`} value={editStudentId} onChange={(e) => setEditStudentId(e.target.value)} style={FIELD_STYLE}>
+            {[...students]
+              .sort((a, b) => (a.student_name || "").localeCompare(b.student_name || "", "pt-BR"))
+              .map((s) => <option key={s.user_id} value={s.user_id}>{s.student_name || "Aluno sem nome"}</option>)}
+          </select>
+        </div>
+        {team.length > 1 && (
+          <div className="field" style={{ margin: 0 }}>
+            <label htmlFor={`edit-prof-${session.id}`}>Professor(a)</label>
+            <select id={`edit-prof-${session.id}`} value={editTeacherId} onChange={(e) => setEditTeacherId(e.target.value)} style={FIELD_STYLE}>
+              {team.map((t) => <option key={t.id} value={t.id}>{t.name}{t.meetUrl ? "" : " (sem sala do Meet)"}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="field" style={{ margin: 0 }}>
+          <label htmlFor={`edit-data-${session.id}`}>Data e horário</label>
+          <input id={`edit-data-${session.id}`} type="datetime-local" value={editStartsAt} onChange={(e) => setEditStartsAt(e.target.value)} />
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn gold" disabled={busy || !editStudentId || !editStartsAt} onClick={() => void saveEdit(session.id)}>Salvar alteração</button>
+          <button className="btn ghost" onClick={() => chooseMode(session, null)}>Voltar</button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderCancelForm(session: ClassSession) {
+    return (
+      <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+        <p className="muted" style={{ margin: 0, fontSize: 14 }}>A aula sai da agenda do professor e do aluno. O cancelamento fica guardado no histórico.</p>
+        <textarea rows={2} placeholder="Motivo (opcional)" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} style={FIELD_STYLE} />
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn primary" disabled={busy} onClick={() => void cancelClass(session.id)}>Confirmar cancelamento</button>
+          <button className="btn ghost" onClick={() => chooseMode(session, null)}>Voltar</button>
         </div>
       </div>
     );
   }
 
   function renderSession(session: ClassSession, source: AgendaData | null, showRecord: boolean) {
-    const open = recordingId === session.id;
     return (
       <div key={session.id} className="card stat" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
@@ -290,9 +399,18 @@ export default function AgendaPage() {
             {session.outcome_note && <span className="muted"> · {session.outcome_note}</span>}
           </p>
         )}
-        {showRecord && !session.recorded_at && (open ? renderRecordForm(session) : (
-          <button className="btn primary" style={{ marginTop: 10 }} onClick={() => { setRecordingId(session.id); setOutcome(null); setOutcomeNote(""); }}>Registrar aula</button>
-        ))}
+        {!session.recorded_at && (
+          showRecord && recordingId === session.id ? renderRecordForm(session)
+            : editingId === session.id ? renderEditForm(session)
+              : cancellingId === session.id ? renderCancelForm(session)
+                : (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                    {showRecord && <button className="btn primary" onClick={() => chooseMode(session, "record")}>Registrar aula</button>}
+                    <button className="btn light" onClick={() => chooseMode(session, "edit")}>Editar</button>
+                    <button className="btn ghost" onClick={() => chooseMode(session, "cancel")}>Cancelar aula</button>
+                  </div>
+                )
+        )}
         {session.recorded_at && session.makeup_required && !session.makeup_of && (
           <button className="btn light" style={{ marginTop: 10 }} onClick={() => startMakeup(session)}>Agendar reposição</button>
         )}
@@ -338,7 +456,7 @@ export default function AgendaPage() {
     )}
 
     <div style={{ margin: "18px 0" }}>
-      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} onOpenItem={(id) => { setOpenId(id); setRecordingId(null); }} />
+      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} onOpenItem={(id) => { setOpenId(id); setRecordingId(null); setEditingId(null); setCancellingId(null); }} />
     </div>
 
     <h3 style={{ textTransform: "capitalize" }}>{selectedLabel}</h3>

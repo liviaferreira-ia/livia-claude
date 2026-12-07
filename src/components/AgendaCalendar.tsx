@@ -34,11 +34,14 @@ export function AgendaCalendar({
   selected,
   onSelect,
   onRangeChange,
+  onOpenItem,
 }: {
   items: CalendarItem[];
   selected: string;
   onSelect: (key: string) => void;
   onRangeChange: (fromIso: string, toIso: string) => void;
+  /** Clique numa aula. Sem esta função, o clique na aula só seleciona o dia. */
+  onOpenItem?: (id: string) => void;
 }) {
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
@@ -93,10 +96,15 @@ export function AgendaCalendar({
           const key = dayKey(date);
           const list = byDay[key] ?? [];
           const isSelected = key === selected;
+          // A célula é um div clicável (e não <button>) porque cada aula dentro dela é um botão próprio.
           return (
-            <button
+            <div
               key={key}
+              role="button"
+              tabIndex={0}
+              aria-label={`Dia ${date.getDate()}`}
               onClick={() => onSelect(key)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(key); } }}
               style={{
                 minHeight: 92,
                 textAlign: "left",
@@ -113,12 +121,18 @@ export function AgendaCalendar({
             >
               <span style={{ fontSize: 13, fontWeight: key === today ? 700 : 400 }}>{date.getDate()}</span>
               {list.slice(0, 3).map((item) => (
-                <span key={item.id} style={{ fontSize: 11, borderRadius: 6, padding: "2px 4px", background: TONE[item.tone].bg, color: TONE[item.tone].fg, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <button
+                  key={item.id}
+                  type="button"
+                  title="Ver aula"
+                  onClick={(e) => { e.stopPropagation(); onSelect(key); onOpenItem?.(item.id); }}
+                  style={{ display: "block", width: "100%", textAlign: "left", cursor: "pointer", fontSize: 11, borderRadius: 6, padding: "2px 4px", background: TONE[item.tone].bg, color: TONE[item.tone].fg, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                >
                   {new Date(item.starts_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} {item.label}
-                </span>
+                </button>
               ))}
               {list.length > 3 && <span style={{ fontSize: 11, color: "#777" }}>+{list.length - 3} mais</span>}
-            </button>
+            </div>
           );
         })}
       </div>

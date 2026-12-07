@@ -84,6 +84,9 @@ export default function AgendaPage() {
   const [roomMsg, setRoomMsg] = useState("");
   const lastRange = useRef<{ from: string; to: string } | null>(null);
 
+  // aula aberta na janela de detalhes (clique na aula do calendário)
+  const [openId, setOpenId] = useState<string | null>(null);
+
   // registro de aula em andamento
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ClassSession["outcome"]>(null);
@@ -147,6 +150,16 @@ export default function AgendaPage() {
     [recent, now],
   );
   const liviaQueue = useMemo(() => (recent?.sessions ?? []).filter((s) => s.needs_livia_decision), [recent]);
+
+  const openSession = openId ? (calendar?.sessions ?? []).find((s) => s.id === openId) ?? null : null;
+
+  // Esc fecha a janela de detalhes.
+  useEffect(() => {
+    if (!openId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpenId(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openId]);
 
   // Professor da aula: o escolhido no formulário ou, por padrão, quem está logado.
   const team = recent?.team ?? [];
@@ -225,7 +238,8 @@ export default function AgendaPage() {
   function startMakeup(session: ClassSession) {
     setMakeupOf(session);
     setStudentId(session.student_id);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setOpenId(null);
+    document.getElementById("agenda-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   if (!ready) return <div className="view"><p className="muted">Carregando…</p></div>;
@@ -324,12 +338,14 @@ export default function AgendaPage() {
     )}
 
     <div style={{ margin: "18px 0" }}>
-      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} />
+      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} onOpenItem={(id) => { setOpenId(id); setRecordingId(null); }} />
     </div>
 
     <h3 style={{ textTransform: "capitalize" }}>{selectedLabel}</h3>
+    {dayList.length === 0 && <p className="muted">Nenhuma aula neste dia.</p>}
+    {dayList.map((s) => renderSession(s, calendar, true))}
 
-    <form className="card stat" onSubmit={schedule} style={{ margin: "10px 0 18px", display: "grid", gap: 10 }}>
+    <form id="agenda-form" className="card stat" onSubmit={schedule} style={{ margin: "10px 0 18px", display: "grid", gap: 10 }}>
       <b>{makeupOf ? `Reposição de ${recent?.studentNames[makeupOf.student_id] || "aluno"} (aula de ${when(makeupOf.starts_at)})` : "Agendar aula"}</b>
       {makeupOf
         ? <button type="button" className="btn ghost" onClick={() => setMakeupOf(null)}>Cancelar reposição</button>
@@ -371,9 +387,6 @@ export default function AgendaPage() {
       </button>
     </form>
 
-    {dayList.length === 0 && <p className="muted">Nenhuma aula neste dia.</p>}
-    {dayList.map((s) => renderSession(s, calendar, true))}
-
     {liviaQueue.length > 0 && <>
       <h3>Para a Livia decidir</h3>
       {liviaQueue.map((s) => renderSession(s, recent, false))}
@@ -382,5 +395,22 @@ export default function AgendaPage() {
     <h3>Aulas sem registro (passadas)</h3>
     {pending.length === 0 && <p className="muted">Nenhuma aula passada sem registro.</p>}
     {pending.map((s) => renderSession(s, recent, true))}
+
+    {openSession && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Detalhes da aula"
+        onClick={() => setOpenId(null)}
+        style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.45)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+      >
+        <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, maxHeight: "90vh", overflowY: "auto" }}>
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+            <button type="button" className="btn light" onClick={() => setOpenId(null)}>Fechar</button>
+          </div>
+          {renderSession(openSession, calendar, true)}
+        </div>
+      </div>
+    )}
   </div>;
 }

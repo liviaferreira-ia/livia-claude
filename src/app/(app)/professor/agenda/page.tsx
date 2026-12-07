@@ -8,9 +8,12 @@ import { useProfile } from "@/lib/profile";
 type ClassSession = {
   id: string;
   teacher_id: string;
-  student_id: string;
+  student_id: string | null;
+  student_label: string | null; // aluno sem cadastro (aula trazida do Google Agenda)
   starts_at: string;
+  ends_at: string | null;
   meet_url: string;
+  google_event_id: string | null;
   makeup_of: string | null;
   outcome: "given" | "student_sick" | "teacher_absent" | "other" | null;
   outcome_note: string | null;
@@ -35,9 +38,8 @@ type MeetReport =
   | { ok: true; meetingCode: string; googleEmail: string | null; space: string; meetings: { startedAt: string | null; endedAt: string | null; minutes: number | null; people: MeetPerson[] }[] }
   | { ok: false; stage: string; status?: number | null; message: string };
 
-type PreviewMatch = { studentId: string; studentName: string; by: string } | { ambiguous: string[] } | null;
-type AgendaPreview =
-  | { ok: true; total: number; events: { eventId: string; summary: string; start: string; end: string; minutes: number; recurring: boolean; guests: number; meet: string; match: PreviewMatch; alreadyImported: boolean }[] }
+type CalendarSync =
+  | { ok: true; classes: number; created: number; updated: number; cancelled: number; withoutAccount: string[] }
   | { ok: false; stage: string; status?: number | null; message: string };
 
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
@@ -111,8 +113,8 @@ export default function AgendaPage() {
   const [googleMsg, setGoogleMsg] = useState("");
   const [meetReport, setMeetReport] = useState<MeetReport | null>(null);
   const [testing, setTesting] = useState(false);
-  const [agendaPreview, setAgendaPreview] = useState<AgendaPreview | null>(null);
-  const [previewing, setPreviewing] = useState(false);
+  const [calendarSync, setCalendarSync] = useState<CalendarSync | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   // edição e cancelamento de aula (uma aula por vez)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -169,7 +171,7 @@ export default function AgendaPage() {
     () => (calendar?.sessions ?? []).map((s) => ({
       id: s.id,
       starts_at: s.starts_at,
-      label: calendar?.studentNames[s.student_id] || "Aluno",
+      label: (s.student_id && calendar?.studentNames[s.student_id]) || s.student_label || "Aluno",
       tone: toneOf(s),
     })),
     [calendar],
@@ -194,7 +196,7 @@ export default function AgendaPage() {
       const params = new URLSearchParams(window.location.search);
       const result = params.get("google");
       if (!result) return;
-      setGoogleMsg(result === "conectado" ? "Google conectado. Agora clique em Testar relatório do Meet." : `Não conectou: ${params.get("motivo") ?? "erro desconhecido"}`);
+      setGoogleMsg(result === "conectado" ? "Google conectado. Agora clique em Trazer aulas do Google Agenda." : `Não conectou: ${params.get("motivo") ?? "erro desconhecido"}`);
       window.history.replaceState(null, "", window.location.pathname);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -246,7 +248,7 @@ export default function AgendaPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        studentId: makeupOf?.student_id ?? studentId,
+        studentId: makeupOf ? null : studentId, // reposição: o servidor usa o aluno da aula original
         teacherId: lessonTeacherId,
         startsAt: new Date(startsAt).toISOString(),
         makeupOf: makeupOf?.id ?? null,
@@ -284,7 +286,7 @@ export default function AgendaPage() {
 
   function startMakeup(session: ClassSession) {
     setMakeupOf(session);
-    setStudentId(session.student_id);
+    setStudentId(session.student_id ?? "");
     setOpenId(null);
     document.getElementById("agenda-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -296,7 +298,7 @@ export default function AgendaPage() {
     setCancellingId(mode === "cancel" ? session.id : null);
     if (mode === "record") { setOutcome(null); setOutcomeNote(""); }
     if (mode === "edit") {
-      setEditStudentId(session.student_id);
+      setEditStudentId(session.student_id ?? "");
       setEditTeacherId(session.teacher_id);
       setEditStartsAt(toLocalInput(session.starts_at));
     }
@@ -312,13 +314,14 @@ export default function AgendaPage() {
     setMeetReport(body as MeetReport);
   }
 
-  async function previewAgenda() {
-    setPreviewing(true);
-    setAgendaPreview(null);
-    const res = await fetch("/api/professor/google/agenda-previa");
+  async function syncCalendar() {
+    setSyncing(true);
+    setCalendarSync(null);
+    const res = await fetch("/api/professor/google/sincronizar-agenda", { method: "POST" });
     const body = await res.json().catch(() => ({ ok: false, stage: "rede", message: "Sem resposta do servidor." }));
-    setPreviewing(false);
-    setAgendaPreview(body as AgendaPreview);
+    setSyncing(false);
+    setCalendarSync(body as CalendarSync);
+    if ((body as CalendarSync).ok) await reloadAgenda();
   }
 
   async function disconnectGoogle() {
@@ -369,7 +372,8 @@ export default function AgendaPage() {
   if (!ready) return <div className="view"><p className="muted">Carregando…</p></div>;
   if (!isTeacher) return <div className="view"><p>Esta área é exclusiva da equipe da escola.</p></div>;
 
-  const name = (s: ClassSession, source: AgendaData | null) => source?.studentNames[s.student_id] || "Aluno";
+  const name = (s: ClassSession, source: AgendaData | null) =>
+    (s.student_id && source?.studentNames[s.student_id]) || s.student_label || "Aluno";
 
   function renderRecordForm(session: ClassSession) {
     return (
@@ -446,8 +450,13 @@ export default function AgendaPage() {
       <div key={session.id} className="card stat" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
-            <b>{when(session.starts_at)}</b> · {name(session, source)}
-            <div className="muted" style={{ fontSize: 13 }}>Professor(a): {source?.teacherNames[session.teacher_id] ?? "—"}{session.makeup_of ? " · reposição" : ""}</div>
+            <b>{when(session.starts_at)}{session.ends_at ? `–${clock(session.ends_at)}` : ""}</b> · {name(session, source)}
+            <div className="muted" style={{ fontSize: 13 }}>
+              Professor(a): {source?.teacherNames[session.teacher_id] ?? "—"}
+              {session.makeup_of ? " · reposição" : ""}
+              {session.google_event_id ? " · do Google Agenda" : ""}
+              {!session.student_id ? " · aluno sem cadastro na plataforma" : ""}
+            </div>
           </div>
           <a className="btn light" href={session.meet_url} target="_blank" rel="noreferrer">Abrir Meet</a>
         </div>
@@ -462,10 +471,12 @@ export default function AgendaPage() {
             : editingId === session.id ? renderEditForm(session)
               : cancellingId === session.id ? renderCancelForm(session)
                 : (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 10 }}>
                     {showRecord && <button className="btn primary" onClick={() => chooseMode(session, "record")}>Registrar aula</button>}
-                    <button className="btn light" onClick={() => chooseMode(session, "edit")}>Editar</button>
+                    {/* Aula do Google Agenda: o horário muda lá (aqui seria desfeito na próxima sincronia). */}
+                    {!session.google_event_id && <button className="btn light" onClick={() => chooseMode(session, "edit")}>Editar</button>}
                     <button className="btn ghost" onClick={() => chooseMode(session, "cancel")}>Cancelar aula</button>
+                    {session.google_event_id && <span className="muted" style={{ fontSize: 13 }}>Para mudar o horário, mude no Google Agenda.</span>}
                   </div>
                 )
         )}
@@ -515,47 +526,41 @@ export default function AgendaPage() {
 
     {recent && myRoom && (
       <div className="card stat" style={{ margin: "12px 0 0", display: "grid", gap: 10 }}>
-        <b>Presença pelo Google Meet (teste)</b>
+        <b>Google Agenda e Meet</b>
         {recent.myGoogle ? (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-              Conectado{recent.myGoogle.email ? ` como ${recent.myGoogle.email}` : ""}. O teste busca as últimas reuniões da sua sala e mostra quem entrou e quanto tempo ficou.
+              Conectado{recent.myGoogle.email ? ` como ${recent.myGoogle.email}` : ""}.
+              {" "}<b>Trazer aulas</b> copia para esta agenda as aulas do seu Google Agenda (de hoje até 90 dias à frente) e deixa igual ao Google: horário mudado lá muda aqui, aula apagada lá é cancelada aqui. O que você registrar aqui não é mexido.
             </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="btn gold" disabled={testing} onClick={() => void testMeet()}>{testing ? "Consultando o Google…" : "Testar relatório do Meet"}</button>
-              <button type="button" className="btn light" disabled={previewing} onClick={() => void previewAgenda()}>{previewing ? "Lendo a agenda…" : "Prévia da importação do Google Agenda"}</button>
+              <button type="button" className="btn gold" disabled={syncing} onClick={() => void syncCalendar()}>{syncing ? "Trazendo do Google…" : "Trazer aulas do Google Agenda"}</button>
+              <button type="button" className="btn light" disabled={testing} onClick={() => void testMeet()}>{testing ? "Consultando o Google…" : "Testar relatório do Meet"}</button>
               <button type="button" className="btn ghost" onClick={() => void disconnectGoogle()}>Desconectar</button>
             </div>
           </>
         ) : (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-              Conecte a conta Google dona da sala do Meet para a plataforma ler quem entrou nas aulas e quanto tempo ficou. É só leitura.
+              Conecte a conta Google onde ficam as suas aulas para a plataforma trazer as aulas do Google Agenda e ler quem entrou no Meet. É só leitura: a plataforma nunca muda nada no seu Google.
             </p>
             <a className="btn gold" style={{ justifySelf: "start" }} href="/api/professor/google/conectar">Conectar Google Meet</a>
           </>
         )}
         {googleMsg && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{googleMsg}</p>}
 
-        {agendaPreview && !agendaPreview.ok && (
-          <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>Prévia não carregou (etapa: {agendaPreview.stage}): {agendaPreview.message}</p>
+        {calendarSync && !calendarSync.ok && (
+          <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>
+            Não trouxe as aulas (etapa: {calendarSync.stage}{calendarSync.status ? `, código ${calendarSync.status}` : ""}): {calendarSync.message}
+          </p>
         )}
-        {agendaPreview && agendaPreview.ok && (
-          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 6 }}>
-            <b>Prévia do Google Agenda: {agendaPreview.total} evento(s), de 7 dias atrás até 4 semanas à frente. Nada foi importado ainda.</b>
-            {agendaPreview.events.map((e) => (
-              <div key={e.eventId} style={{ fontSize: 14, padding: "6px 0", borderBottom: "1px dashed var(--line)" }}>
-                <b>{when(e.start)}</b> · {e.minutes} min · {e.summary}
-                {e.recurring ? <span className="muted"> · repete</span> : null}
-                <span className="muted"> · {e.meet}{e.guests ? ` · ${e.guests} convidado(s)` : ""}</span>
-                <div>
-                  {e.alreadyImported ? <span className="flag ok">já importado</span>
-                    : e.match && "studentId" in e.match ? <span className="flag ok">aluno: {e.match.studentName} <span className="muted">({e.match.by})</span></span>
-                      : e.match && "ambiguous" in e.match ? <span className="flag att">ambíguo: {e.match.ambiguous.join(" ou ")}</span>
-                        : <span className="flag bad">aluno não reconhecido</span>}
-                </div>
-              </div>
-            ))}
+        {calendarSync && calendarSync.ok && (
+          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 4, fontSize: 14 }}>
+            <b>Pronto: {calendarSync.classes} aula(s) no Google Agenda nos próximos 90 dias.</b>
+            <span>{calendarSync.created} nova(s) · {calendarSync.updated} atualizada(s) · {calendarSync.cancelled} cancelada(s) porque saíram do Google.</span>
+            {calendarSync.withoutAccount.length > 0 && (
+              <span className="muted">Alunos sem cadastro na plataforma (entram só com o nome, não veem a aula): {calendarSync.withoutAccount.join(", ")}.</span>
+            )}
           </div>
         )}
         {meetReport && !meetReport.ok && (
@@ -592,7 +597,7 @@ export default function AgendaPage() {
     {dayList.map((s) => renderSession(s, calendar, true))}
 
     <form id="agenda-form" className="card stat" onSubmit={schedule} style={{ margin: "10px 0 18px", display: "grid", gap: 10 }}>
-      <b>{makeupOf ? `Reposição de ${recent?.studentNames[makeupOf.student_id] || "aluno"} (aula de ${when(makeupOf.starts_at)})` : "Agendar aula"}</b>
+      <b>{makeupOf ? `Reposição de ${name(makeupOf, recent)} (aula de ${when(makeupOf.starts_at)})` : "Agendar aula"}</b>
       {makeupOf
         ? <button type="button" className="btn ghost" onClick={() => setMakeupOf(null)}>Cancelar reposição</button>
         : <div className="field" style={{ margin: 0 }}>

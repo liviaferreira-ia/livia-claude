@@ -6,7 +6,8 @@ import { requireStaff } from "@/lib/staff-server";
 const MEET_ROOM = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:[/?#].*)?$/i;
 
 // Salva a sala fixa do Meet de quem está logado. As próximas aulas ainda não registradas
-// desse professor passam a usar o link novo.
+// desse professor passam a usar o link novo, menos as que vieram do Google Agenda
+// (cada uma tem o link do próprio evento, que é o que o aluno já usa).
 export async function PUT(request: Request) {
   const session = await requireStaff();
   if (session.error) return session.error;
@@ -27,6 +28,7 @@ export async function PUT(request: Request) {
     .from("class_sessions")
     .update({ meet_url: meetUrl })
     .eq("teacher_id", session.user.id)
+    .is("google_event_id", null)
     .is("recorded_at", null)
     .is("cancelled_at", null)
     .gte("starts_at", new Date().toISOString())

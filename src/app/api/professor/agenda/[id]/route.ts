@@ -65,7 +65,7 @@ export async function PUT(request: Request, context: Ctx) {
 
   const admin = createAdminClient();
   const [current, student, teacher, room] = await Promise.all([
-    admin.from("class_sessions").select("id, recorded_at, cancelled_at").eq("id", id).maybeSingle(),
+    admin.from("class_sessions").select("id, recorded_at, cancelled_at, google_event_id").eq("id", id).maybeSingle(),
     admin.from("profiles").select("role").eq("id", studentId).maybeSingle(),
     admin.from("profiles").select("role").eq("id", teacherId).maybeSingle(),
     admin.from("teacher_meet_rooms").select("meet_url").eq("teacher_id", teacherId).maybeSingle(),
@@ -73,6 +73,10 @@ export async function PUT(request: Request, context: Ctx) {
   if (!current.data) return NextResponse.json({ error: "Aula não encontrada." }, { status: 404 });
   if (current.data.cancelled_at) return NextResponse.json({ error: "Esta aula foi cancelada." }, { status: 409 });
   if (current.data.recorded_at) return NextResponse.json({ error: "Aula já registrada não pode ser editada." }, { status: 409 });
+  // O Google Agenda manda no horário dessas aulas: mudar aqui seria desfeito na próxima sincronia.
+  if (current.data.google_event_id) {
+    return NextResponse.json({ error: "Esta aula vem do Google Agenda. Mude o horário lá e depois clique em Trazer aulas do Google Agenda." }, { status: 409 });
+  }
   if (student.data?.role !== "student") return NextResponse.json({ error: "Aluno não encontrado." }, { status: 404 });
   if (teacher.data?.role !== "teacher" && teacher.data?.role !== "admin") {
     return NextResponse.json({ error: "Professor(a) não encontrado(a)." }, { status: 404 });

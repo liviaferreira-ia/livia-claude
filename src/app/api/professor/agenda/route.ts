@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireStaff } from "@/lib/staff-server";
+import { chosenName } from "@/lib/display-name";
 
 const MEET_PREFIX = "https://meet.google.com/";
 
@@ -47,7 +48,8 @@ export async function GET(request: Request) {
   const teacherNames: Record<string, string> = Object.fromEntries(
     teacherIds.map((id, i) => {
       const user = teachers[i]?.data.user;
-      return [id, (user?.user_metadata?.name as string | undefined) || user?.email || "Professor(a)"];
+      // Mesmo nome do resto da plataforma (display_name primeiro; o login Google sobrescreve "name").
+      return [id, chosenName(user?.user_metadata) || user?.email || "Professor(a)"];
     }),
   );
   const roomOf = Object.fromEntries((rooms.data ?? []).map((r) => [r.teacher_id, r.meet_url]));

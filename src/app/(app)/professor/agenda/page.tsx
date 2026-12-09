@@ -39,7 +39,15 @@ type MeetReport =
   | { ok: false; stage: string; status?: number | null; message: string };
 
 type CalendarSync =
-  | { ok: true; classes: number; created: number; updated: number; cancelled: number; withoutAccount: string[] }
+  | {
+      ok: true;
+      classes: number;
+      created: number;
+      updated: number;
+      cancelled: number;
+      withoutAccount: string[];
+      pending: { titleKey: string; title: string; suggestedLabel: string; count: number; nextStart: string }[];
+    }
   | { ok: false; stage: string; status?: number | null; message: string };
 
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—");
@@ -114,6 +122,9 @@ export default function AgendaPage() {
   const [meetReport, setMeetReport] = useState<MeetReport | null>(null);
   const [testing, setTesting] = useState(false);
   const [calendarSync, setCalendarSync] = useState<CalendarSync | null>(null);
+  // Títulos do Google aguardando confirmação: aluno escolhido (id) ou nome digitado, por título.
+  const [pendingChoice, setPendingChoice] = useState<Record<string, { studentId: string; label: string }>>({});
+  const [pendingMsg, setPendingMsg] = useState("");
   const [syncing, setSyncing] = useState(false);
 
   // edição e cancelamento de aula (uma aula por vez)
@@ -324,12 +335,35 @@ export default function AgendaPage() {
     if ((body as CalendarSync).ok) await reloadAgenda();
   }
 
-  async function disconnectGoogle() {
-    if (!window.confirm("Desconectar o Google Meet? A plataforma deixa de ler a presença das aulas.")) return;
-    const res = await fetch("/api/professor/google/conectar", { method: "DELETE" });
-    setGoogleMsg(res.ok ? "Google desconectado." : "Não foi possível desconectar.");
+  async function confirmTitle(titleKey: string, isClass: boolean, suggestedLabel: string) {
+    const choice = pendingChoice[titleKey] ?? { studentId: "", label: suggestedLabel };
+    setPendingMsg("");
+    const res = await fetch("/api/professor/google/vinculos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ titleKey, isClass, studentId: choice.studentId || undefined, studentLabel: choice.studentId ? undefined : choice.label }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setPendingMsg(body.error ?? "Não foi possível salvar.");
+      return;
+    }
+    await syncCalendar();
+  }
+
+  async function disconnectGoogle(wipe: boolean) {
+    const question = wipe
+      ? "Desconectar o Google e apagar o que veio do Google Agenda?\n\nAs aulas trazidas do Google que ainda não foram registradas serão apagadas. Aulas já registradas ficam (são registro da escola), sem ligação com o Google. Não dá para desfazer."
+      : "Desconectar o Google? A plataforma deixa de ler o Google Agenda e a presença do Meet. As aulas já trazidas continuam na agenda.";
+    if (!window.confirm(question)) return;
+    const res = await fetch(`/api/professor/google/conectar${wipe ? "?apagarDados=1" : ""}`, { method: "DELETE" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) setGoogleMsg(body.error ?? "Não foi possível desconectar.");
+    else if (wipe) setGoogleMsg(`Google desconectado. Apagadas: ${body.deletedClasses ?? 0} aula(s) trazidas do Google. Mantidas sem ligação com o Google: ${body.keptRecordedClasses ?? 0} aula(s) já registradas.`);
+    else setGoogleMsg("Google desconectado. As aulas já trazidas continuam na agenda.");
     setMeetReport(null);
-    await refreshRecent();
+    setCalendarSync(null);
+    await reloadAgenda();
   }
 
   async function reloadAgenda() {
@@ -531,12 +565,13 @@ export default function AgendaPage() {
           <>
             <p className="muted" style={{ margin: 0, fontSize: 14 }}>
               Conectado{recent.myGoogle.email ? ` como ${recent.myGoogle.email}` : ""}.
-              {" "}<b>Trazer aulas</b> copia para esta agenda as aulas do seu Google Agenda (de hoje até 90 dias à frente) e deixa igual ao Google: horário mudado lá muda aqui, aula apagada lá é cancelada aqui. O que você registrar aqui não é mexido.
+              {" "}<b>Trazer aulas</b> copia para esta agenda as aulas do seu Google Agenda (de hoje até 90 dias à frente) e deixa igual ao Google: horário mudado lá muda aqui, aula apagada lá é cancelada aqui. O que você registrar aqui não é mexido. Evento com Meet de um título novo só entra depois que você confirmar que é aula.
             </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="btn gold" disabled={syncing} onClick={() => void syncCalendar()}>{syncing ? "Trazendo do Google…" : "Trazer aulas do Google Agenda"}</button>
               <button type="button" className="btn light" disabled={testing} onClick={() => void testMeet()}>{testing ? "Consultando o Google…" : "Testar relatório do Meet"}</button>
-              <button type="button" className="btn ghost" onClick={() => void disconnectGoogle()}>Desconectar</button>
+              <button type="button" className="btn ghost" onClick={() => void disconnectGoogle(false)}>Desconectar</button>
+              <button type="button" className="btn ghost" onClick={() => void disconnectGoogle(true)}>Desconectar e apagar dados do Google</button>
             </div>
           </>
         ) : (
@@ -561,6 +596,43 @@ export default function AgendaPage() {
             {calendarSync.withoutAccount.length > 0 && (
               <span className="muted">Alunos sem cadastro na plataforma (entram só com o nome, não veem a aula): {calendarSync.withoutAccount.join(", ")}.</span>
             )}
+          </div>
+        )}
+        {calendarSync && calendarSync.ok && calendarSync.pending.length > 0 && (
+          <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10, display: "grid", gap: 10, fontSize: 14 }}>
+            <b>Aguardando confirmação: {calendarSync.pending.length} título(s) com link do Meet</b>
+            <span className="muted">
+              Estes eventos não foram trazidos e nada deles foi guardado. Confirme se é aula (e de quem) ou marque &quot;Não é aula&quot; para a plataforma ignorar nas próximas vezes.
+            </span>
+            {calendarSync.pending.map((p) => {
+              const choice = pendingChoice[p.titleKey] ?? { studentId: "", label: p.suggestedLabel };
+              const setChoice = (c: { studentId: string; label: string }) => setPendingChoice((prev) => ({ ...prev, [p.titleKey]: c }));
+              return (
+                <div key={p.titleKey} style={{ display: "grid", gap: 6, padding: 10, border: "1px solid var(--line)", borderRadius: 10 }}>
+                  <span><b>{p.title}</b> <span className="muted">· próxima {when(p.nextStart)} · {p.count}x nos próximos 90 dias</span></span>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
+                    <div style={{ minWidth: 220, flex: 1 }}>
+                      <label htmlFor={`pend-aluno-${p.titleKey}`} style={{ fontSize: 13 }}>Aluno cadastrado</label>
+                      <select id={`pend-aluno-${p.titleKey}`} value={choice.studentId} onChange={(e) => setChoice({ ...choice, studentId: e.target.value })} style={FIELD_STYLE}>
+                        <option value="">Sem cadastro (só o nome)</option>
+                        {[...students]
+                          .sort((a, b) => (a.student_name || "").localeCompare(b.student_name || "", "pt-BR"))
+                          .map((st) => <option key={st.user_id} value={st.user_id}>{st.student_name || "Aluno sem nome"}</option>)}
+                      </select>
+                    </div>
+                    {!choice.studentId && (
+                      <div className="field" style={{ margin: 0, minWidth: 160 }}>
+                        <label htmlFor={`pend-nome-${p.titleKey}`} style={{ fontSize: 13 }}>Nome do aluno</label>
+                        <input id={`pend-nome-${p.titleKey}`} value={choice.label} onChange={(e) => setChoice({ ...choice, label: e.target.value })} />
+                      </div>
+                    )}
+                    <button type="button" className="btn gold" disabled={syncing} onClick={() => void confirmTitle(p.titleKey, true, p.suggestedLabel)}>É aula</button>
+                    <button type="button" className="btn ghost" disabled={syncing} onClick={() => void confirmTitle(p.titleKey, false, p.suggestedLabel)}>Não é aula</button>
+                  </div>
+                </div>
+              );
+            })}
+            {pendingMsg && <p className="auth-msg err" style={{ maxWidth: "none", margin: 0 }}>{pendingMsg}</p>}
           </div>
         )}
         {meetReport && !meetReport.ok && (

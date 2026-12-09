@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CALENDAR_SCOPE, GoogleError, accessTokenFor, listCalendarEvents } from "@/lib/google-meet-server";
 
@@ -9,13 +10,21 @@ import { CALENDAR_SCOPE, GoogleError, accessTokenFor, listCalendarEvents } from 
 // - aula já registrada ou cancelada na plataforma não é mexida;
 // - aula que sumiu do Google (e ainda não foi registrada) é cancelada, sem apagar.
 // O aluno vem do vínculo salvo pela escola (google_calendar_students) ou do e-mail do convidado.
-// Sem isso, a aula entra só com o nome tirado do título ("Livia/Duda" → "Duda").
+// Sem cadastro, a aula entra só com o nome tirado do título ("Livia/Duda" → "Duda").
+//
+// Só entra sozinho o evento que a escola já confirmou como aula (título com vínculo), o que tem
+// um aluno cadastrado como convidado, ou o que já tinha sido trazido antes. Título novo fica
+// "aguardando confirmação": aparece na tela para a escola marcar "é aula" ou "não é aula" e
+// nada dele é guardado até lá. "Não é aula" guarda só um resumo (hash) do título, não o título.
 
 const DAYS_AHEAD = 90;
 const BRT_OFFSET_MS = 3 * 36e5; // Brasil sem horário de verão desde 2019
 
 export const titleKey = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+
+/** Chave guardada para "não é aula": hash do título normalizado, para não guardar o título. */
+export const ignoredKey = (key: string) => "sha256:" + createHash("sha256").update(key).digest("hex");
 
 /** "Livia/ Messias" → "Messias"; "livia/regina" → "Regina"; "Enzo " → "Enzo". */
 export function labelFromTitle(summary: string) {
@@ -49,6 +58,8 @@ export type SyncResult = {
   updated: number;
   cancelled: number;
   withoutAccount: string[];
+  /** Eventos com Meet de títulos ainda não confirmados: não foram trazidos nem guardados. */
+  pending: { titleKey: string; title: string; suggestedLabel: string; count: number; nextStart: string }[];
 };
 
 const sameInstant = (a: string | null, b: string | null) => (a && b ? Date.parse(a) === Date.parse(b) : a === b);
@@ -105,13 +116,32 @@ export async function syncTeacherCalendar(teacherId: string, actorId: string): P
   const updates: { id: string; values: Record<string, unknown> }[] = [];
   const keep = new Set<string>();
   const withoutAccount = new Set<string>();
+  const pending = new Map<string, SyncResult["pending"][number]>();
+  const grandfathered = new Map<string, { student_id: string | null; student_label: string | null }>();
 
   for (const e of classes) {
     const key = titleKey(e.summary);
+    if (linkOf.get(ignoredKey(key))?.ignored || linkOf.get(key)?.ignored) continue;
     const link = linkOf.get(key);
-    if (link?.ignored) continue;
 
     const guestMatches = [...new Set(e.attendees.filter((a) => !a.self && !a.organizer).map((a) => studentByEmail.get(a.email)).filter(Boolean))] as string[];
+    const previous = existing.get(e.id);
+    if (!link && guestMatches.length !== 1 && !previous) {
+      const item = pending.get(key);
+      if (item) {
+        item.count++;
+        if (e.start < item.nextStart) item.nextStart = e.start;
+      } else {
+        pending.set(key, { titleKey: key, title: e.summary, suggestedLabel: labelFromTitle(e.summary), count: 1, nextStart: e.start });
+      }
+      continue;
+    }
+    // Trazido antes desta regra só pelo nome no título: vale como confirmado pela escola (guarda
+    // o vínculo do título). Quem veio pelo e-mail do convidado não ganha vínculo: o mesmo título
+    // pode servir a alunos diferentes, e o vínculo passaria na frente do e-mail.
+    if (!link && previous && !previous.student_id && previous.student_label && !grandfathered.has(key)) {
+      grandfathered.set(key, { student_id: null, student_label: previous.student_label });
+    }
     const studentId = (link?.student_id as string | null) ?? (guestMatches.length === 1 ? guestMatches[0] : null);
     const studentLabel = studentId ? null : ((link?.student_label as string | null) || labelFromTitle(e.summary));
     if (!studentId && studentLabel) withoutAccount.add(studentLabel);
@@ -134,6 +164,11 @@ export async function syncTeacherCalendar(teacherId: string, actorId: string): P
     if (changed) updates.push({ id: row.id, values: wanted });
   }
 
+  if (grandfathered.size) {
+    const rows = [...grandfathered].map(([title_key, v]) => ({ teacher_id: teacherId, title_key, ...v, ignored: false }));
+    const { error } = await admin.from("google_calendar_students").upsert(rows, { onConflict: "teacher_id,title_key", ignoreDuplicates: true });
+    if (error) throw new GoogleError("Não foi possível guardar os títulos já confirmados.", "banco");
+  }
   if (inserts.length) {
     const { error } = await admin.from("class_sessions").insert(inserts);
     if (error) throw new GoogleError("Não foi possível gravar as aulas novas.", "banco");
@@ -173,5 +208,6 @@ export async function syncTeacherCalendar(teacherId: string, actorId: string): P
     updated: updates.length,
     cancelled: gone.length,
     withoutAccount: [...withoutAccount].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    pending: [...pending.values()].sort((a, b) => a.nextStart.localeCompare(b.nextStart)),
   };
 }

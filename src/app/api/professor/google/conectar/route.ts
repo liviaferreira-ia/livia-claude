@@ -46,20 +46,49 @@ export async function GET() {
 }
 
 // Desconecta: revoga a autorização no Google e apaga o token guardado.
-export async function DELETE() {
+// ?apagarDados=1: também apaga o que veio do Google Agenda deste professor. Aula ainda não
+// registrada é apagada; aula já registrada pela escola fica (é registro da escola), só perde
+// a ligação com o evento do Google. Vínculos "título do evento → aluno" são apagados.
+export async function DELETE(request: Request) {
   const session = await requireStaff();
   if (session.error) return session.error;
+  const teacherId = session.user.id;
+  const wipe = new URL(request.url).searchParams.get("apagarDados") === "1";
 
   const admin = createAdminClient();
-  const { data } = await admin.from("teacher_google_connections").select("refresh_token").eq("teacher_id", session.user.id).maybeSingle();
+  const { data } = await admin.from("teacher_google_connections").select("refresh_token").eq("teacher_id", teacherId).maybeSingle();
   if (data?.refresh_token) {
     try {
-      await revokeToken(openSecret(data.refresh_token, tokenContext(session.user.id)));
+      await revokeToken(openSecret(data.refresh_token, tokenContext(teacherId)));
     } catch {
       // Sem a chave não dá para avisar o Google; o token guardado é apagado mesmo assim.
     }
   }
-  const { error } = await admin.from("teacher_google_connections").delete().eq("teacher_id", session.user.id);
+  const { error } = await admin.from("teacher_google_connections").delete().eq("teacher_id", teacherId);
   if (error) return NextResponse.json({ error: "Não foi possível desconectar." }, { status: 500 });
-  return NextResponse.json({ disconnected: true });
+  if (!wipe) return NextResponse.json({ disconnected: true });
+
+  const removed = await admin
+    .from("class_sessions")
+    .delete()
+    .eq("teacher_id", teacherId)
+    .not("google_event_id", "is", null)
+    .is("recorded_at", null)
+    .select("id");
+  const kept = await admin
+    .from("class_sessions")
+    .update({ google_event_id: null })
+    .eq("teacher_id", teacherId)
+    .not("google_event_id", "is", null)
+    .select("id");
+  const links = await admin.from("google_calendar_students").delete().eq("teacher_id", teacherId).select("title_key");
+  if (removed.error || kept.error || links.error) {
+    return NextResponse.json({ disconnected: true, error: "Desconectado, mas não foi possível apagar tudo o que veio do Google. Tente de novo." }, { status: 500 });
+  }
+  return NextResponse.json({
+    disconnected: true,
+    deletedClasses: removed.data?.length ?? 0,
+    keptRecordedClasses: kept.data?.length ?? 0,
+    deletedLinks: links.data?.length ?? 0,
+  });
 }

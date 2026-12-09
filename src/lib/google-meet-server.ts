@@ -2,6 +2,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { SITE_URL } from "@/lib/site";
+import { appSecretContext, openSecret, tokenContext } from "@/lib/secret-box";
 
 // Integração com o Google Meet (somente leitura) para saber se a aula aconteceu,
 // quem entrou e quanto tempo ficou. Usa a autorização do dono da sala do Meet.
@@ -33,7 +34,9 @@ export async function googleClient() {
       .in("key", ["google_oauth_client_id", "google_oauth_client_secret"]);
     const map = Object.fromEntries((data ?? []).map((r) => [r.key, r.value]));
     clientId ||= map.google_oauth_client_id ?? "";
-    clientSecret ||= map.google_oauth_client_secret ?? "";
+    clientSecret ||= map.google_oauth_client_secret
+      ? openSecret(map.google_oauth_client_secret, appSecretContext("google_oauth_client_secret"))
+      : "";
   }
   if (!clientId || !clientSecret) throw new GoogleError("A credencial do Google ainda não foi cadastrada na plataforma.", "config");
   return { clientId, clientSecret };
@@ -64,8 +67,10 @@ export async function exchangeCode(code: string) {
   return tokenRequest({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: GOOGLE_REDIRECT_URI, grant_type: "authorization_code" });
 }
 
-export async function accessTokenFor(refreshToken: string) {
+/** Autorização guardada no banco (cifrada) de um professor → access token de curta duração. */
+export async function accessTokenFor(storedRefreshToken: string, teacherId: string) {
   const { clientId, clientSecret } = await googleClient();
+  const refreshToken = openSecret(storedRefreshToken, tokenContext(teacherId));
   const tok = await tokenRequest({ refresh_token: refreshToken, client_id: clientId, client_secret: clientSecret, grant_type: "refresh_token" });
   return tok.access_token;
 }

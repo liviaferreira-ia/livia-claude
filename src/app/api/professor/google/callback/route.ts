@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireStaff } from "@/lib/staff-server";
 import { SITE_URL } from "@/lib/site";
 import { GoogleError, emailFromIdToken, exchangeCode } from "@/lib/google-meet-server";
+import { sealSecret, tokenContext } from "@/lib/secret-box";
 
 const STATE_COOKIE = "cs_google_state";
 
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
     const { error } = await createAdminClient().from("teacher_google_connections").upsert({
       teacher_id: session.user.id,
       google_email: emailFromIdToken(tok.id_token),
-      refresh_token: tok.refresh_token,
+      refresh_token: sealSecret(tok.refresh_token, tokenContext(session.user.id)),
       scope: tok.scope,
       connected_at: new Date().toISOString(),
     });

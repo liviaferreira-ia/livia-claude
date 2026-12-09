@@ -69,7 +69,7 @@ export async function syncTeacherCalendar(teacherId: string, actorId: string): P
   const from = fromDate.toISOString();
   const to = new Date(fromDate.getTime() + DAYS_AHEAD * 864e5).toISOString();
 
-  const token = await accessTokenFor(connection.refresh_token);
+  const token = await accessTokenFor(connection.refresh_token, teacherId);
   const classes = (await listCalendarEvents(token, from, to, 2000)).filter((e) => e.meetUrl);
 
   // Vínculos salvos pela escola e e-mails dos alunos (para reconhecer o convidado do evento).

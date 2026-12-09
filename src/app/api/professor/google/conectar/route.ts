@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireStaff } from "@/lib/staff-server";
 import { SITE_URL } from "@/lib/site";
 import { GOOGLE_REDIRECT_URI, GOOGLE_SCOPES, GoogleError, googleClient, revokeToken } from "@/lib/google-meet-server";
+import { openSecret, tokenContext } from "@/lib/secret-box";
 
 const STATE_COOKIE = "cs_google_state"; // o callback usa o mesmo nome
 
@@ -51,7 +52,13 @@ export async function DELETE() {
 
   const admin = createAdminClient();
   const { data } = await admin.from("teacher_google_connections").select("refresh_token").eq("teacher_id", session.user.id).maybeSingle();
-  if (data?.refresh_token) await revokeToken(data.refresh_token);
+  if (data?.refresh_token) {
+    try {
+      await revokeToken(openSecret(data.refresh_token, tokenContext(session.user.id)));
+    } catch {
+      // Sem a chave não dá para avisar o Google; o token guardado é apagado mesmo assim.
+    }
+  }
   const { error } = await admin.from("teacher_google_connections").delete().eq("teacher_id", session.user.id);
   if (error) return NextResponse.json({ error: "Não foi possível desconectar." }, { status: 500 });
   return NextResponse.json({ disconnected: true });

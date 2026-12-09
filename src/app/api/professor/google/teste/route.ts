@@ -19,7 +19,7 @@ export async function GET() {
   if (!meetingCode) return NextResponse.json({ ok: false, stage: "sala", message: "Cadastre a sala do Meet primeiro." });
 
   try {
-    const token = await accessTokenFor(connection.data.refresh_token);
+    const token = await accessTokenFor(connection.data.refresh_token, session.user.id);
     const report = await attendanceReport(token, meetingCode);
     return NextResponse.json({ ok: true, meetingCode, googleEmail: connection.data.google_email, ...report });
   } catch (err) {

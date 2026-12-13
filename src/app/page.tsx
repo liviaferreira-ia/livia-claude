@@ -76,7 +76,7 @@ export default function LandingPage() {
           <div><b>Central School</b><small>ENGLISH AS A LIFESTYLE</small></div>
         </Link>
         <nav className="lp-nav" aria-label="Navegação principal">
-          <a href="#plataforma">Plataforma</a><a href="#como-funciona">Como funciona</a><a href="#planos">Planos</a><a href="#faq">Dúvidas</a>
+          <a href="#plataforma">Plataforma</a><a href="#como-funciona">Como funciona</a><a href="#planos">Planos</a><a href="#faq">Dúvidas</a><Link href="/blog">Blog</Link>
         </nav>
         <div className="lp-header-cta">
           <ThemeToggle />
@@ -171,7 +171,7 @@ export default function LandingPage() {
       </main>
       <LandingMotion />
 
-      <footer className="lp-footer"><Link href="/" className="lp-brand"><Crest size={32} /><div><b>Central School</b><small>ENGLISH AS A LIFESTYLE</small></div></Link><div className="lp-footer-links"><a href="#plataforma">Plataforma</a><a href="#planos">Planos</a><Link href="/login">Área do aluno</Link><Link href="/privacidade">Privacidade</Link><PrivacyPreferencesButton /><a href={waLink} target="_blank" rel="noopener noreferrer">WhatsApp</a></div><div>© {new Date().getFullYear()} Central School · Desenvolvido por <a href="https://bigbangagencia.com.br" target="_blank" rel="noopener">Big Bang Agência</a> ❤️</div></footer>
+      <footer className="lp-footer"><Link href="/" className="lp-brand"><Crest size={32} /><div><b>Central School</b><small>ENGLISH AS A LIFESTYLE</small></div></Link><div className="lp-footer-links"><a href="#plataforma">Plataforma</a><a href="#planos">Planos</a><Link href="/blog">Blog</Link><Link href="/login">Área do aluno</Link><Link href="/privacidade">Privacidade</Link><PrivacyPreferencesButton /><a href={waLink} target="_blank" rel="noopener noreferrer">WhatsApp</a></div><div>© {new Date().getFullYear()} Central School · Desenvolvido por <a href="https://bigbangagencia.com.br" target="_blank" rel="noopener">Big Bang Agência</a> ❤️</div></footer>
       <PrivacyConsent />
     </div>
   );

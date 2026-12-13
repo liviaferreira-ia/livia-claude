@@ -2,10 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BlogFrame, BlogTrialCta } from "@/components/blog/BlogFrame";
 import { BLOG_POSTS, formatBlogDate } from "@/data/blog";
-import { SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(SITE_URL),
   title: "Blog | Central School",
   description: "Histórias, vídeos e dicas para praticar inglês um pouco a cada dia, com legenda em inglês e português.",
   alternates: { canonical: "/blog" },

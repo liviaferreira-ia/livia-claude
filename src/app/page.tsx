@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Crest } from "@/components/Crest";
+import { SITE_URL } from "@/lib/site";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PrivacyConsent, PrivacyPreferencesButton } from "@/components/PrivacyConsent";
 import { SiteKeepV1 } from "@/components/SiteKeepV1";
@@ -65,6 +67,43 @@ const faq = [
   { q: "Consigo estudar pelo celular?", a: "Sim. A plataforma funciona pelo navegador no celular e no computador, sem precisar instalar aplicativo." },
   { q: "Vocês atendem alunos com 60 anos ou mais?", a: "Sim. A Central School possui um programa individual e personalizado, com ritmo e abordagem pensados para alunos 60+." },
 ];
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "Central School",
+    locale: "pt_BR",
+    title: "Central School — Inglês para usar todos os dias",
+    description: "Pratique inglês do A1 ao C2 com trilhas, conversas com IA, situações reais, jogos e acompanhamento de professores. 7 dias grátis, sem cartão.",
+  },
+};
+
+// Dados estruturados: dizem ao Google que o site é de uma escola (SEO, 13/12/2026).
+const homeJsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "EducationalOrganization",
+      "@id": `${SITE_URL}/#escola`,
+      name: "Central School",
+      url: SITE_URL,
+      logo: `${SITE_URL}/logo-stacked.png`,
+      slogan: "English as a lifestyle",
+      description: "Escola de inglês com aulas com professor e plataforma do A1 ao C2: trilhas, conversa com IA, situações reais e jogos.",
+      areaServed: { "@type": "Country", name: "Brasil" },
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#site`,
+      url: SITE_URL,
+      name: "Central School",
+      inLanguage: "pt-BR",
+      publisher: { "@id": `${SITE_URL}/#escola` },
+    },
+  ],
+};
 
 export default function LandingPage() {
   return (
@@ -173,6 +212,7 @@ export default function LandingPage() {
 
       <footer className="lp-footer"><Link href="/" className="lp-brand"><Crest size={32} /><div><b>Central School</b><small>ENGLISH AS A LIFESTYLE</small></div></Link><div className="lp-footer-links"><a href="#plataforma">Plataforma</a><a href="#planos">Planos</a><Link href="/blog">Blog</Link><Link href="/login">Área do aluno</Link><Link href="/privacidade">Privacidade</Link><PrivacyPreferencesButton /><a href={waLink} target="_blank" rel="noopener noreferrer">WhatsApp</a></div><div>© {new Date().getFullYear()} Central School · Desenvolvido por <a href="https://bigbangagencia.com.br" target="_blank" rel="noopener">Big Bang Agência</a> ❤️</div></footer>
       <PrivacyConsent />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd).replace(/</g, "\\u003c") }} />
     </div>
   );
 }

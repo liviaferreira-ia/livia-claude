@@ -5,6 +5,7 @@ import { PrivacyPreferencesButton } from "@/components/PrivacyConsent";
 export const metadata = {
   title: "Política de Privacidade | Central School",
   description: "Saiba como a Central School coleta, utiliza e protege dados pessoais.",
+  alternates: { canonical: "/privacidade" },
 };
 
 export default function PrivacyPage() {

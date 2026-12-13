@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeInit } from "@/components/ThemeToggle";
 import { MarketingTags } from "@/components/MarketingTags";
 import { DESIGN_V2_PARA_TODOS } from "@/lib/design";
+import { SITE_URL } from "@/lib/site";
 
 // Fontes do design v2, servidas pelo próprio site (sem requisição ao Google no navegador).
 // Enquanto o visual novo é só da equipe, não pré-carrega para não pesar a página dos alunos.
@@ -12,6 +13,8 @@ const dmSans = DM_Sans({ subsets: ["latin"], variable: "--font-dm-sans", display
 const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair", display: "swap", preload: true });
 
 export const metadata: Metadata = {
+  // Endereço oficial: links de compartilhamento e canônicos sempre apontam para ele (SEO, 13/12/2026).
+  metadataBase: new URL(SITE_URL),
   title: "Central School — Inglês para usar todos os dias",
   description:
     "Pratique inglês do A1 ao C2 com trilhas, conversas com IA, situações reais, jogos e acompanhamento de professores. Experimente a plataforma por 7 dias grátis, sem cartão.",

@@ -18,7 +18,6 @@ export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): P
   if (!post) return {};
   const url = `/blog/${post.slug}`;
   return {
-    metadataBase: new URL(SITE_URL),
     title: `${post.title} | Blog da Central School`,
     description: post.summary,
     alternates: { canonical: url },
@@ -41,20 +40,51 @@ export default async function BlogPostPage({ params }: PageProps<"/blog/[slug]">
   const post = getBlogPost(slug);
   if (!post) notFound();
 
-  // Dados estruturados para o Google entender que a página tem um vídeo.
-  const videoJsonLd = post.video
+  // Dados estruturados: o Google entende que é um post de blog da escola, com vídeo (SEO, 13/12/2026).
+  const postUrl = `${SITE_URL}/blog/${post.slug}`;
+  const school = { "@type": "EducationalOrganization", "@id": `${SITE_URL}/#escola`, name: "Central School", url: SITE_URL, logo: `${SITE_URL}/logo-stacked.png` };
+  const video = post.video
     ? {
-        "@context": "https://schema.org",
         "@type": "VideoObject",
+        "@id": `${postUrl}#video`,
         name: post.title,
         description: post.summary,
         thumbnailUrl: [`${SITE_URL}${post.video.poster}`],
         uploadDate: post.publishedAt,
         contentUrl: `${SITE_URL}${post.video.src}`,
         inLanguage: "en",
-        publisher: { "@type": "Organization", name: "Central School", url: SITE_URL },
+        publisher: { "@id": `${SITE_URL}/#escola` },
       }
     : null;
+  const postJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      school,
+      {
+        "@type": "BlogPosting",
+        "@id": `${postUrl}#post`,
+        mainEntityOfPage: postUrl,
+        headline: post.title,
+        description: post.summary,
+        datePublished: post.publishedAt,
+        dateModified: post.publishedAt,
+        inLanguage: "pt-BR",
+        image: post.video ? [`${SITE_URL}${post.video.poster}`] : undefined,
+        author: { "@id": `${SITE_URL}/#escola` },
+        publisher: { "@id": `${SITE_URL}/#escola` },
+        video: video ? { "@id": `${postUrl}#video` } : undefined,
+      },
+      ...(video ? [video] : []),
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Início", item: SITE_URL },
+          { "@type": "ListItem", position: 2, name: "Blog", item: `${SITE_URL}/blog` },
+          { "@type": "ListItem", position: 3, name: post.title, item: postUrl },
+        ],
+      },
+    ],
+  };
 
   return (
     <BlogFrame>
@@ -116,9 +146,7 @@ export default async function BlogPostPage({ params }: PageProps<"/blog/[slug]">
 
       <BlogTrialCta />
 
-      {videoJsonLd && (
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(videoJsonLd).replace(/</g, "\\u003c") }} />
-      )}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(postJsonLd).replace(/</g, "\\u003c") }} />
     </BlogFrame>
   );
 }

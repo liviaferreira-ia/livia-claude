@@ -20,7 +20,12 @@ type ClassSession = {
   makeup_required: boolean | null;
   needs_livia_decision: boolean;
   recorded_at: string | null;
+  diary: string | null; // diário da aula (só em aula dada; só a equipe vê)
+  diary_updated_at: string | null;
 };
+
+const DIARY_MAX = 4000;
+const DIARY_HINT = "Como foi a aula: o que vocês trabalharam, como o aluno foi e o que fica para a próxima.";
 
 type TeamMember = { id: string; name: string; meetUrl: string | null };
 
@@ -139,6 +144,10 @@ export default function AgendaPage() {
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ClassSession["outcome"]>(null);
   const [outcomeNote, setOutcomeNote] = useState("");
+  const [diary, setDiary] = useState("");
+
+  // diário da aula em edição (aula já registrada como dada)
+  const [diaryId, setDiaryId] = useState<string | null>(null);
 
   const fetchAgenda = useCallback(async (query: string) => {
     const res = await fetch(`/api/professor/agenda${query}`);
@@ -282,7 +291,7 @@ export default function AgendaPage() {
     const res = await fetch(`/api/professor/agenda/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ outcome, outcomeNote }),
+      body: JSON.stringify({ outcome, outcomeNote, diary: outcome === "given" ? diary : "" }),
     });
     const body = await res.json();
     setBusy(false);
@@ -291,8 +300,28 @@ export default function AgendaPage() {
     setRecordingId(null);
     setOutcome(null);
     setOutcomeNote("");
+    setDiary("");
     await refreshRecent();
     setCalendar(calendar ? { ...calendar, sessions: calendar.sessions.map((s) => (s.id === id ? body.session : s)) } : calendar);
+  }
+
+  async function saveDiary(id: string) {
+    setBusy(true);
+    const res = await fetch(`/api/professor/agenda/${id}/diario`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ diary }),
+    });
+    const body = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) return setError(body.error ?? "Não foi possível salvar o diário.");
+    setError("");
+    setDiaryId(null);
+    setDiary("");
+    const swap = (data: AgendaData | null) =>
+      data ? { ...data, sessions: data.sessions.map((s) => (s.id === id ? body.session : s)) } : data;
+    setCalendar(swap);
+    setRecent(swap);
   }
 
   function startMakeup(session: ClassSession) {
@@ -302,12 +331,14 @@ export default function AgendaPage() {
     document.getElementById("agenda-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  // Abre um modo de ação na aula e fecha os outros (registrar, editar, cancelar).
-  function chooseMode(session: ClassSession, mode: "record" | "edit" | "cancel" | null) {
+  // Abre um modo de ação na aula e fecha os outros (registrar, editar, cancelar, diário).
+  function chooseMode(session: ClassSession, mode: "record" | "edit" | "cancel" | "diary" | null) {
     setRecordingId(mode === "record" ? session.id : null);
     setEditingId(mode === "edit" ? session.id : null);
     setCancellingId(mode === "cancel" ? session.id : null);
-    if (mode === "record") { setOutcome(null); setOutcomeNote(""); }
+    setDiaryId(mode === "diary" ? session.id : null);
+    if (mode === "record") { setOutcome(null); setOutcomeNote(""); setDiary(""); }
+    if (mode === "diary") setDiary(session.diary ?? "");
     if (mode === "edit") {
       setEditStudentId(session.student_id ?? "");
       setEditTeacherId(session.teacher_id);
@@ -427,6 +458,20 @@ export default function AgendaPage() {
             style={FIELD_STYLE}
           />
         )}
+        {outcome === "given" && (
+          <div>
+            <label htmlFor={`diario-novo-${session.id}`} style={{ fontSize: 13, fontWeight: 600 }}>Diário da aula (opcional)</label>
+            <textarea
+              id={`diario-novo-${session.id}`}
+              rows={4}
+              maxLength={DIARY_MAX}
+              placeholder={DIARY_HINT}
+              value={diary}
+              onChange={(e) => setDiary(e.target.value)}
+              style={FIELD_STYLE}
+            />
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn primary" disabled={busy || !outcome || (outcome === "other" && !outcomeNote.trim())} onClick={() => void record(session.id)}>Salvar registro</button>
           <button className="btn ghost" onClick={() => chooseMode(session, null)}>Voltar</button>
@@ -479,6 +524,47 @@ export default function AgendaPage() {
     );
   }
 
+  // Diário da aula: aparece só em aula registrada como dada. Mostra o texto ou o campo para escrever.
+  function renderDiary(session: ClassSession) {
+    if (session.outcome !== "given") return null;
+    const box = { marginTop: 10, padding: "10px 12px", border: "1px solid var(--line)", borderRadius: 10, background: "var(--panel-2)" } as const;
+    if (diaryId === session.id) {
+      return (
+        <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+          <label htmlFor={`diario-${session.id}`} style={{ fontSize: 13, fontWeight: 600 }}>Diário da aula</label>
+          <textarea
+            id={`diario-${session.id}`}
+            rows={5}
+            maxLength={DIARY_MAX}
+            placeholder={DIARY_HINT}
+            value={diary}
+            onChange={(e) => setDiary(e.target.value)}
+            style={{ ...FIELD_STYLE, marginTop: 0 }}
+            autoFocus
+          />
+          <span className="muted" style={{ fontSize: 12 }}>Só a equipe da escola vê. {diary.length}/{DIARY_MAX}</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button className="btn primary" disabled={busy || diary.trim() === (session.diary ?? "")} onClick={() => void saveDiary(session.id)}>Salvar diário</button>
+            <button className="btn ghost" onClick={() => chooseMode(session, null)}>Voltar</button>
+          </div>
+        </div>
+      );
+    }
+    if (session.diary) {
+      return (
+        <div style={box}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <b style={{ fontSize: 13 }}>Diário da aula</b>
+            <button className="btn ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => chooseMode(session, "diary")}>Editar</button>
+          </div>
+          <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", fontSize: 14 }}>{session.diary}</p>
+          {session.diary_updated_at && <span className="muted" style={{ fontSize: 12 }}>Atualizado em {when(session.diary_updated_at)}</span>}
+        </div>
+      );
+    }
+    return <button className="btn light" style={{ marginTop: 10 }} onClick={() => chooseMode(session, "diary")}>Escrever diário da aula</button>;
+  }
+
   function renderSession(session: ClassSession, source: AgendaData | null, showRecord: boolean) {
     return (
       <div key={session.id} className="card stat" style={{ marginBottom: 12 }}>
@@ -500,6 +586,7 @@ export default function AgendaPage() {
             {session.outcome_note && <span className="muted"> · {session.outcome_note}</span>}
           </p>
         )}
+        {session.recorded_at && renderDiary(session)}
         {!session.recorded_at && (
           showRecord && recordingId === session.id ? renderRecordForm(session)
             : editingId === session.id ? renderEditForm(session)
@@ -526,7 +613,7 @@ export default function AgendaPage() {
   return <div className="view">
     <div className="eyebrow">Professor</div>
     <h1>Agenda de aulas</h1>
-    <p className="muted">Clique em um dia para ver as aulas e agendar. Registre o que aconteceu logo depois de cada aula.</p>
+    <p className="muted">Clique em um dia para ver as aulas e agendar. Registre o que aconteceu logo depois de cada aula e escreva o diário: um resumo curto de como foi.</p>
     {error && <p className="auth-msg err" style={{ maxWidth: "none" }}>{error}</p>}
 
     {recent && (
@@ -661,7 +748,7 @@ export default function AgendaPage() {
     )}
 
     <div style={{ margin: "18px 0" }}>
-      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} onOpenItem={(id) => { setOpenId(id); setRecordingId(null); setEditingId(null); setCancellingId(null); }} />
+      <AgendaCalendar items={calendarItems} selected={selected} onSelect={pickDay} onRangeChange={loadRange} onOpenItem={(id) => { setOpenId(id); setRecordingId(null); setEditingId(null); setCancellingId(null); setDiaryId(null); }} />
     </div>
 
     <h3 style={{ textTransform: "capitalize" }}>{selectedLabel}</h3>

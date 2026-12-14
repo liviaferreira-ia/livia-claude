@@ -18,7 +18,10 @@ export async function PATCH(request: Request, context: Ctx) {
   const body = await request.json().catch(() => null);
   const outcome = String(body?.outcome ?? "");
   const note = String(body?.outcomeNote ?? "").trim();
+  // Diário da aula (opcional): só vale para aula dada.
+  const diary = outcome === "given" ? String(body?.diary ?? "").trim() : "";
 
+  if (diary.length > 4000) return NextResponse.json({ error: "O diário pode ter até 4000 caracteres." }, { status: 400 });
   if (!OUTCOMES.has(outcome)) return NextResponse.json({ error: "Escolha o que aconteceu na aula." }, { status: 400 });
   if (outcome === "other" && !note) {
     return NextResponse.json({ error: "Explique o motivo para a Livia decidir." }, { status: 400 });
@@ -36,6 +39,9 @@ export async function PATCH(request: Request, context: Ctx) {
       needs_livia_decision: outcome === "other",
       recorded_at: new Date().toISOString(),
       recorded_by: session.user.id,
+      diary: diary || null,
+      diary_updated_at: diary ? new Date().toISOString() : null,
+      diary_by: diary ? session.user.id : null,
     })
     .eq("id", id)
     .is("cancelled_at", null)
